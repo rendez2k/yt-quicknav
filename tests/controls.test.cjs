@@ -613,3 +613,109 @@ test('v1.46: speedOutsideHighlights blocks sparse long-video coverage and multi-
   assert.ok(annotated[0].wpm>=205,`Expected >=205 WPM from {start,end} cues, got ${annotated[0].wpm}`);
   assert.ok(resolveSpeedRate(3,annotated[0],1)<=2.25,'Rapid 216-WPM speaker tempered from 3x down to <=2.25x');
 });
+
+test('v1.49: multi-product TL;DR cleans prompt jargon & mid-word chops, anchors takeaways chronologically, covers all chapters, and disambiguates labels',()=>{
+  const dur=580;
+  const chapters=[
+    {start:0,title:'Intro'},
+    {start:215,title:'Mini Plus: my favourite for espresso'},
+    {start:272,title:'Luxe Cafe Premier: the versatile pick'},
+    {start:325,title:'Luxe Cafe Pro: integrated tamping'},
+    {start:368,title:'AutoBarista: fully automatic, but at what cost?'},
+  ];
+  const transcript=[
+    {start:150,duration:6,text:'Luxe Cafe models are assisted semi-automatic so you still tamp and lock the portafilter.'},
+    {start:161,duration:6,text:'Barista Assist gives a solid starting point, though it still needs manual adjustment.'},
+    {start:218,duration:5,text:"This is the model that really popularized the Ninja's concept."},
+    {start:228,duration:7,text:'Overall, the Mini Plus suits espresso and cappuccino drinkers best despite its smaller water tank.'},
+    {start:255,duration:14,text:'Download my free espresso guide using the link in the description.'},
+    {start:280,duration:7,text:'Compared to the Mini Plus, the Luxe Cafe Premier offers far more drink types including cold brew.'},
+    {start:332,duration:7,text:'The Luxe Cafe Pro adds a built-in tamping lever and upgraded steam wand for cleaner workflow.'},
+    {start:352,duration:10,text:"Don't forget to hit like and subscribe before we check the last machine."},
+    {start:370,duration:4,text:'Now we look at the beast, the Auto Barista Pro.'},
+    {start:380,duration:8,text:'AutoBarista removes portafilter handling and manual grind adjustment entirely with 20g weight dosing.'},
+    {start:414,duration:7,text:'In my tests, AutoBarista makes near-manual espresso quality without needing espresso knowledge.'},
+    {start:522,duration:9,text:'I would recommend this one for someone who mainly wants to enjoy good coffee without dealing with manual dialing in every morning.'},
+  ];
+  // Heatmap only spikes on Mini Plus and the two AutoBarista moments (leaving Premier & Pro low-replay).
+  const heatmap=Array.from({length:58},(_,i)=>({
+    start:i*10,
+    end:(i+1)*10,
+    score:(i===23||i===38||i===52)?0.94:0.20,
+  }));
+  const rawAiSummary=
+    'Verified section notes: Compares Ninja Mini Plus, Luxe Cafe Premier, Luxe Cafe Pro and AutoBarista. ' +
+    'The core frames the choice around control versus convenience, contrasting assisted semi-automatic Luxe Cafe machines with the fully automatic AutoBarista that grinds, doses, tamps and extracts for you. ' +
+    'This core compares the Mini Plus for espresso and cappuccino, noting its small water tank, drip tray spills, and weaker automatic milk. ' +
+    "It skips a promotion for the creator's free espresso guide and introduces the Luxe Café Premier as the most versatile model. " +
+    "The creator explains the Luxe Café Pro's integrated tamping lever, then asks for likes and subscriptions before introducing the fully automatic AutoBarista. " +
+    'It grinds, doses by weight and extracts automatically, with Grind IQ auto-adjusting grind settings and two bean hoppers. ' +
+    'Doses reach about 20 grams. ' +
+    "The core covers the Ninja machines' limits: no direct g";
+
+  const cutPlan={
+    aiModel:'claude-sonnet-5-5',
+    summary:rawAiSummary,
+    takeaways:[
+      'Luxe Cafe models are assisted semi-automatic; you still tamp and lock the portafilter.',
+      'Barista Assist gives a good starting point but still needs manual adjustment.',
+      'Mini Plus suits espresso and cappuccino drinkers best.',
+      'Premier offers far more drink types than the Mini Plus',
+      'AutoBarista removes portafilter handling and manual grind adjustment entirely.',
+      'AutoBarista makes near-manual espresso without espresso knowledge.',
+    ],
+    rawSegments:[
+      {start:0,end:215,action:'speed',reason:'intro & overview'},
+      {start:252,end:271,action:'skip',reason:'self-promotion',sponsor:true},
+      {start:272,end:368,action:'speed',reason:'middle comparisons'},
+      {start:350,end:365,action:'skip',reason:'subscribe reminder',sponsor:true},
+      {start:405,end:518,action:'speed',reason:'routine demo'},
+      {start:545,end:580,action:'skip',reason:'outro'},
+    ],
+  };
+
+  const skim=buildTldrDigest({duration:dur,chapters,heatmap,transcript,cutPlan,depth:'skim'});
+  const balanced=buildTldrDigest({duration:dur,chapters,heatmap,transcript,cutPlan,depth:'balanced'});
+  const deep=buildTldrDigest({duration:dur,chapters,heatmap,transcript,cutPlan,depth:'deep'});
+
+  // 1) Executive summary strips prompt jargon, promo narration, and mid-word chops while preserving clean fullNotes.
+  assert.ok(balanced.summary.length<=340,`Expected concise summary <=340 chars, got ${balanced.summary.length}`);
+  assert.match(balanced.summary,/[.!?…"”’)]$/,'Summary ends cleanly on sentence/word boundary');
+  for (const txt of [balanced.summary,balanced.fullNotes]) {
+    assert.ok(!/\b(the core|this core|skips a promotion|asks for likes|no direct g)\b/i.test(txt),`Unexpected leak in: ${txt}`);
+  }
+  assert.ok(balanced.fullNotes.length>balanced.summary.length,'Clean fullNotes retained for expandable toggle');
+
+  // 2) Takeaways map to the right product chapters, never collide backwards on 2:30, end with punctuation, and sort chronologically.
+  const autoRemove=balanced.takeaways.find(t=>t.text.startsWith('AutoBarista removes portafilter'));
+  assert.ok(autoRemove && autoRemove.start>=368,`Expected AutoBarista takeaway at >=368s, got ${autoRemove?.start}`);
+  const premierTake=balanced.takeaways.find(t=>t.text.startsWith('Premier offers far more'));
+  assert.ok(premierTake && premierTake.start>=272 && premierTake.start<325,`Expected Premier takeaway in 272..325s, got ${premierTake?.start}`);
+  assert.match(premierTake.text,/\.$/,'Missing terminal period added cleanly');
+  for (let i=1;i<balanced.takeaways.length;i++) {
+    assert.ok(balanced.takeaways[i].start>=balanced.takeaways[i-1].start,'Takeaways sorted chronologically');
+  }
+
+  // 3) All 4 product chapters are covered in both AI-plan mode and free heatmap mode, with zero duplicate labels or mid-word preview cuts.
+  const freeBalanced=buildTldrDigest({
+    duration:dur,
+    chapters,
+    heatmap,
+    transcript,
+    cutPlan:{rawSegments:[{start:252,end:271,action:'skip',reason:'sponsor',sponsor:true}]},
+    depth:'balanced',
+  });
+  for (const d of [balanced,freeBalanced]) {
+    const labels=d.highlights.map(h=>h.label);
+    assert.equal(new Set(labels).size,labels.length,`Expected unique clip labels, got: ${labels.join(' | ')}`);
+    for (const product of ['Mini Plus','Luxe Cafe Premier','Luxe Cafe Pro','AutoBarista']) {
+      assert.ok(labels.some(l=>l.includes(product)),`Missing highlight clip for ${product} in: ${labels.join(' | ')}`);
+    }
+    for (const h of d.highlights) {
+      assert.ok(!/^Now we look at the beast/i.test(h.preview),'Transition fluff excluded when substantive claim exists');
+      assert.ok(!/\bwi…$/.test(h.preview),`Mid-word preview truncation found: ${h.preview}`);
+    }
+  }
+  assert.ok(balanced.highlights.some(h=>h.label==='AutoBarista: Verdict & recommendation'),'Second AutoBarista clip disambiguated as Verdict & recommendation');
+  assert.ok(skim.reelDuration<balanced.reelDuration && balanced.reelDuration<deep.reelDuration,`Expected skim (${skim.reelDuration}) < balanced (${balanced.reelDuration}) < deep (${deep.reelDuration})`);
+});

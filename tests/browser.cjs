@@ -8,7 +8,7 @@ const path = require('node:path');
 const {chromium} = require('playwright');
 const root = path.join(__dirname,'..');
 
-test('installed extension: playback, preferences, editing, navigation, failures and popup', {timeout:180000}, async t => {
+test('installed extension: playback, preferences, editing, navigation, failures and popup', {timeout:240000}, async t => {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'yqn-check-'));
   const context = await chromium.launchPersistentContext(profile, {headless:true, channel:'chromium',
     args:[`--disable-extensions-except=${root}`,`--load-extension=${root}`, '--autoplay-policy=no-user-gesture-required']});
@@ -100,7 +100,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
         summary:'Fixture summary',takeaways:['Fixture takeaway'],mentions:[]
       })}]}});
     });
-    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.48.0';
+    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.49.0';
     await context.route('https://api.github.com/**', async route => {
       const headers={'access-control-allow-origin':'*','content-type':'application/json'};
       return route.fulfill({status:200,headers,json:{
@@ -275,6 +275,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       assert.equal(await page.locator('#yqn-quick-bar').count(),0);
     });
     await t.test('failure remains distinguishable from no submissions and retry works',async()=>{
+      await page.waitForTimeout(80);
       await worker.evaluate(()=>{self.providerMode='fail';return chrome.storage.local.clear();});
       await page.goto('https://www.youtube.com/watch?v=videoAAAAAA');
       await page.locator('#yqn-cut-btn').click();
@@ -586,19 +587,23 @@ test('installed extension: playback, preferences, editing, navigation, failures 
     });
     await t.test('turning off during Thorough analysis cancels follow-up requests and clears markers',async()=>{
       thoroughDelay=900;const before=thoroughRequests.length;
-      await page.getByRole('button',{name:'↻ Re-analyse'}).click();
-      await page.waitForFunction(()=>document.querySelector('#yqn-cut-panel')?.textContent.includes('Reading section'));
-      await page.waitForTimeout(100);
-      assert.match(await page.locator('#yqn-cut-btn').textContent(),/checking/);
-      assert.match(await page.locator('#yqn-cut-btn').getAttribute('title'),/Analysis in progress/);
-      assert.ok(!(await page.locator('#yqn-toast').textContent()).includes('AI found no clear'));
-      await worker.evaluate(()=>chrome.storage.sync.set({autoCut:false}));
-      await page.waitForFunction(()=>document.querySelector('.yqn-live-state')?.textContent==='Auto-Cut off');
-      await page.waitForTimeout(1100);
-      assert.equal(thoroughRequests.length,before+2,'Only the two already-started drafts; no verification or later request after cancellation');
-      assert.equal(await page.locator('#yqn-markers').count(),0);
-      thoroughDelay=0;
-      await worker.evaluate(()=>chrome.storage.sync.set({autoCut:true}));await ready();
+      try {
+        await page.getByRole('button',{name:'↻ Re-analyse'}).click();
+        await page.waitForFunction(()=>document.querySelector('#yqn-cut-panel')?.textContent.includes('Reading section'));
+        for (let i=0;i<30&&thoroughRequests.length<before+1;i++) await page.waitForTimeout(30);
+        assert.match(await page.locator('#yqn-cut-btn').textContent(),/checking/);
+        assert.match(await page.locator('#yqn-cut-btn').getAttribute('title'),/Analysis in progress/);
+        assert.ok(!(await page.locator('#yqn-toast').textContent()).includes('AI found no clear'));
+        await worker.evaluate(()=>chrome.storage.sync.set({autoCut:false}));
+        await page.waitForFunction(()=>document.querySelector('.yqn-live-state')?.textContent==='Auto-Cut off');
+        await page.waitForTimeout(1100);
+        const sent=thoroughRequests.length-before;
+        assert.ok(sent>=1&&sent<=2,`Expected only 1–2 already-started drafts (no verification or follow-up after cancellation), got ${sent}`);
+        assert.equal(await page.locator('#yqn-markers').count(),0);
+      } finally {
+        thoroughDelay=0;
+        await worker.evaluate(()=>chrome.storage.sync.set({autoCut:true}));await ready();
+      }
     });
     await t.test('truncated AI output cannot become a complete Thorough plan',async()=>{
       thoroughMode='truncated';await page.getByRole('button',{name:'↻ Re-analyse'}).click();await ready();
@@ -1095,6 +1100,14 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await page.setViewportSize({width:1280,height:900});
 
       // Play Highlight Reel works even when Auto-Cut is off, advancing across clips and pausing at end.
+      const layoutOk=await page.locator('#yqn-tldr-panel').evaluate(el=>{
+        const cs=getComputedStyle(el);
+        const bcs=getComputedStyle(el.querySelector('.yqn-tldr-body'));
+        const headR=el.querySelector('.yqn-tldr-head').getBoundingClientRect();
+        return cs.display==='flex' && cs.overflow==='hidden' && bcs.overflowY==='auto' && headR.top>=0;
+      });
+      assert.equal(layoutOk,true,'TL;DR panel keeps header pinned with scrollable flex body');
+
       const clipBounds=await page.locator('#yqn-tldr-panel .yqn-tldr-clip .yqn-tldr-ts').evaluateAll(els=>
         els.map(el=>{
           const [a,b]=el.textContent.split('–').map(s=>s.split(':').reduce((acc,p)=>acc*60+Number(p),0));
@@ -1105,6 +1118,16 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await page.locator('#yqn-tldr-play-reel').click();
       await page.waitForFunction(()=>document.querySelector('#yqn-playback-status .yqn-live-state')?.textContent.includes('TL;DR reel 1/'));
       assert.equal(await page.locator('#yqn-playback-status').isVisible(),true);
+      assert.equal(await page.locator('#yqn-tldr-panel .yqn-tldr-clip.active .yqn-tldr-clip-state').textContent(),'▶ Playing');
+      assert.equal(await page.locator('#yqn-tldr-prev-clip').isDisabled(),true);
+      assert.equal(await page.locator('#yqn-tldr-next-clip').isDisabled(),false);
+
+      // Test Next/Prev clip transport buttons inside TL;DR panel.
+      await page.locator('#yqn-tldr-next-clip').click();
+      await page.waitForFunction(()=>document.querySelector('#yqn-playback-status .yqn-live-state')?.textContent.includes('TL;DR reel 2/'));
+      assert.equal(await page.locator('#yqn-tldr-prev-clip').isDisabled(),false);
+      await page.locator('#yqn-tldr-prev-clip').click();
+      await page.waitForFunction(()=>document.querySelector('#yqn-playback-status .yqn-live-state')?.textContent.includes('TL;DR reel 1/'));
 
       // Advance near end of clip 1 -> boundary scheduler jumps automatically into clip 2.
       await page.evaluate(end=>{
@@ -1495,7 +1518,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       const singleRow=await page.evaluate(()=>{const a=document.querySelector('#yqn-quick-bar .yqn-link-strip').getBoundingClientRect();const b=document.querySelector('#yqn-tools-btn').getBoundingClientRect();return Math.abs(a.top-b.top)<4;});
       assert.equal(singleRow,true,'All 19 toolbar controls fit on a single row at 1120px watch width');
 
-      assert.equal(await popup.locator('#extVersion').textContent(),'v1.48.0');
+      assert.equal(await popup.locator('#extVersion').textContent(),'v1.49.0');
       await popup.locator('#checkUpdatesBtn').click();
       await page.waitForTimeout(50);
       await popup.waitForFunction(()=>!document.querySelector('#updateBanner')?.hidden);

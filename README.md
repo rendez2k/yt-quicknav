@@ -1,5 +1,12 @@
 # YouTube Quick Nav + Cinema
 
+## Smarter `⚡ TL;DR` mode: crisp executive summaries, accurate chronological takeaways, chapter-balanced highlight reels & live reel controls — 1.49.0 (2 December 2026)
+
+- **Crisp executive Bottom Line + expandable section notes:** Condenses multi-section AI summaries into a clean 2–3 sentence executive Bottom Line with a one-click **Full section notes** toggle, strips internal prompt phrasing (`"The core..."`, `"This core..."`) and skipped-promo narration (`"It skips a promotion..."`, `"asks for likes and subscriptions"`), and never chops sentences mid-word.
+- **Accurate, deduplicated & chronological Key Takeaways:** Anchors takeaway timestamps using inverse-document-frequency (IDF) entity weighting, leading chapter-subject alignment, and Thorough chunk time bounds — preventing generic words (`portafilter`, `manual`) from pulling later product bullets onto early timestamps, avoiding duplicate timestamp collisions, normalizing missing periods, and sorting takeaways chronologically.
+- **Chapter-balanced Highlight Clips across multi-product videos:** Guarantees every substantive product or topic chapter (`>= 3` chapters on `>= 3m` videos, not only `>= 12m` talks) is represented in both AI/Auto-Cut and free Most Replayed modes, scales `Skim < Balanced < Deep` cleanly even when Auto-Cut keeps are active, disambiguates multiple clips in the same chapter (`AutoBarista: Verdict & recommendation`), and skips chapter-opening transition fluff (`"Now we look at..."`) with word-safe preview truncation.
+- **Pinned header & live Highlight Reel transport (`⏮` / `⏭`):** Uses a pinned flex-column panel clamped below YouTube's masthead so the header and controls never scroll or clip offscreen, adds `⏮` / `⏭` Prev/Next Clip buttons and a `▶ Playing` pill during reel playback, and highlights the active clip and takeaway as the video plays.
+
 ## Free junk detection: creator chapter names, channel memory, comment timestamps & frozen-screen speed-ups; Thorough cost fixes — 1.48.0 (20 November 2026)
 
 - **Creator chapter names (`📑`):** Chapters the creator titled `Sponsor`, `Ad`, `Merch`, `Patreon`, `Shout-outs` or `Subscribe` are skipped, and `Intro`, `Outro`, `Recap` or `Preview` are sped through — no AI, and it works on brand-new videos SponsorBlock hasn't reached. Look-alikes such as `Intro to React` or `Adding sponsors to the database` are not touched; a labelled sponsor chapter over 4 minutes is only sped up.
@@ -676,7 +683,7 @@ immediately. Refresh open video tabs after reloading/updating the extension.
 
 ## Packaging for a friend (no keys shared)
 
-Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.48.0.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
+Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.49.0.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
 
 ## Development checks
 

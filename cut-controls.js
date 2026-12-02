@@ -610,10 +610,11 @@
   const FLUFF_LINE_RE = /\b(welcome back to (the|my) channel|hey (guys|everyone)|what'?s up (guys|everyone)|thanks (so much )?for watching|see you in the next (one|video)|let me know in the comments)\b/i;
   const STRONG_VERDICT_RE = /\b(in short|the bottom line|bottom line|tl;?dr|overall|the verdict|my verdict|in summary|to sum up|final thoughts|main takeaway|key takeaway|in conclusion|for most people|in my opinion|i('d| would) recommend|my recommendation)\b/i;
   const VERDICT_CUE_RE = /\b(in short|bottom line|tl;?dr|overall|the verdict|my verdict|in summary|to sum up|final thoughts|main takeaway|key takeaway|most important|the winner|in my opinion|for most people|i('d| would) recommend|worth buying|worth it|conclusion)\b/i;
-  const EVIDENCE_CUE_RE = /\b(\d+(\.\d+)?\s*(%|x|fps|ms|gb|tb|mb|hz|w|wh|mah|hours?|mins?|minutes?|seconds?|days?|weeks?|months?|years?)|\$\d+|faster|slower|better|worse|cheaper|compared to|biggest (issue|problem|advantage|difference))\b/i;
+  const EVIDENCE_CUE_RE = /\b(\d+(\.\d+)?\s*(%|x|fps|ms|gb|tb|mb|hz|w|wh|mah|g|grams?|ml|bar|hours?|mins?|minutes?|seconds?|days?|weeks?|months?|years?)|\$\d+|faster|slower|better|worse|cheaper|versatile|automatic|semi-automatic|compared to|biggest (issue|problem|advantage|difference|downside))\b/i;
+  const TRANSITION_OPEN_RE = /^(?:now\s+(?:we|let'?s)\s+(?:look|move|talk|turn|jump|check)|let'?s\s+(?:look\s+at|move\s+on|talk\s+about|start\s+with|jump\s+into|take\s+a\s+look)|next\s+up\b|moving\s+on\s+to\b|first\s+up\b|here\s+we\s+have\b|this\s+is\s+the\s+(?:model|one|machine|device|product|part|section)\s+that\s+(?:really\s+)?(?:popularized|started|introduced)\b)/i;
   const DANGLING_END_RE = /(?:[,;:\-–—]|\b(?:of|to|in|for|with|on|at|from|by|about|into|onto|than|as|and|or|but|so|because|if|when|while|though|although|that|which|who|whom|whose|the|a|an|my|your|his|her|its|our|their|this|these|those|is|are|was|were|be|been|being|am|have|has|had|do|does|did|will|would|can|could|should|may|might|must|very|really|just|quite|too))\s*[.!]?$/i;
   const DANGLING_START_RE = /^(?:than|whereas|nor|or|of|from|into|onto|upon|except|besides)\b|^[a-z]+,\s+(?:and|or|but)\b/i;
-  const HAS_PREDICATE_RE = /\b(is|isn't|are|aren't|was|wasn't|were|weren't|has|hasn't|have|haven't|had|can|can't|cannot|will|won't|would|wouldn't|should|shouldn't|could|couldn't|makes?|made|gives?|gave|gets?|got|takes?|took|costs?|lasts?|runs?|works?|feels?|looks?|sounds?|beats?|wins?|loses?|drops?|dropped|cuts?|saves?|saved|improves?|improved|changes?|changed|means?|needs?|keeps?|stays?|comes?|offers?|delivers?|brings?|supports?|includes?|lacks?|misses?|recommend|worth)\b/i;
+  const HAS_PREDICATE_RE = /\b(is|isn't|are|aren't|was|wasn't|were|weren't|has|hasn't|have|haven't|had|can|can't|cannot|will|won't|would|wouldn't|should|shouldn't|could|couldn't|do|does|doesn't|did|didn't|makes?|made|gives?|gave|gets?|got|takes?|took|costs?|lasts?|runs?|works?|feels?|looks?|sounds?|beats?|wins?|loses?|drops?|dropped|cuts?|saves?|saved|improves?|improved|changes?|changed|means?|needs?|keeps?|stays?|comes?|offers?|delivers?|brings?|supports?|includes?|lacks?|misses?|removes?|removed|adds?|added|uses?|used|allows?|lets?|requires?|provides?|produces?|handles?|features?|suits?|fits?|replaces?|eliminates?|reduces?|increases?|boosts?|helps?|reaches?|hits?|holds?|packs?|weighs?|performs?|struggles?|excels?|shines?|stands?|grinds?|doses?|extracts?|brews?|recommend|worth)\b/i;
 
   function cleanDigestText(text) {
     let cleaned = String(text || '').replace(/\s+/g, ' ').trim();
@@ -720,6 +721,146 @@
   function contentTokens(text) {
     return (String(text || '').toLowerCase().match(/[a-z0-9]{4,}/g) || [])
       .filter(w => !/^(this|that|with|from|have|your|they|what|when|where|which|there|their|about|would|could|should|these|those|really|actually|going|video)$/.test(w));
+  }
+
+  function takeawayTokens(text) {
+    return (String(text || '').toLowerCase().match(/[a-z0-9]{3,}|\d+/g) || [])
+      .filter(w => !/^(the|and|for|are|but|not|you|all|can|has|had|her|his|its|was|were|one|our|out|who|why|how|this|that|with|from|have|your|they|what|when|where|which|there|their|about|would|could|should|these|those|really|actually|going|video|still|into|than|more|most|some|very|just|also|only|even|much|well|does|make|makes|made)$/.test(w));
+  }
+
+  function truncateWords(text, maxLen) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    if (s.length <= maxLen) return s;
+    const sub = s.slice(0, Math.max(1, maxLen - 1));
+    const spaceIdx = sub.lastIndexOf(' ');
+    const cut = spaceIdx >= Math.floor(maxLen * 0.5) ? sub.slice(0, spaceIdx) : sub;
+    return cut.replace(/[,;:\-–—\s]+$/, '') + '…';
+  }
+
+  function cleanExecutiveSummary(rawSummary) {
+    const stripped = String(rawSummary || '').replace(/^Verified section notes:\s*/i, '').replace(/\s+/g, ' ').trim();
+    if (!stripped) return { summary: '', fullNotes: '' };
+
+    const rawParts = [];
+    const splitRe = /([.!?]["'”’)]?)\s+(?=[A-Z0-9"“'(])/g;
+    let lastIdx = 0, m;
+    while ((m = splitRe.exec(stripped))) {
+      const endIdx = m.index + m[1].length;
+      const before = stripped.slice(lastIdx, endIdx).trim();
+      if (/\b(?:mr|mrs|ms|dr|vs|etc|e\.g|i\.e)\.$/i.test(before)) continue;
+      if (before) rawParts.push(before);
+      lastIdx = splitRe.lastIndex;
+    }
+    const tail = stripped.slice(lastIdx).trim();
+    if (tail) rawParts.push(tail);
+
+    // Drop trailing mid-word / mid-sentence cut fragments when preceded by complete sentences.
+    if (rawParts.length >= 2 && !/[.!?…"”’)]$/.test(rawParts[rawParts.length - 1])) {
+      rawParts.pop();
+    } else if (rawParts.length === 1 && stripped.length >= 360 && !/[.!?…"”’)]$/.test(rawParts[0])) {
+      rawParts[0] = truncateWords(rawParts[0], rawParts[0].length);
+    }
+
+    const cleanedSentences = [];
+    for (const part of rawParts) {
+      let s = part.trim();
+      if (!s) continue;
+      const hadTerminal = /[.!?…"”’)]$/.test(s);
+      if (
+        /^(?:(?:this|the)\s+(?:core|section|part|segment|video)|it|he|she|the\s+(?:creator|host|presenter|reviewer|speaker))\s+(?:skips?|omits?|asks?\s+for\s+(?:likes?|subscri\w+|comments?)|promotes?|plugs?|reminds?\s+viewers?)\b/i.test(s) &&
+        !/\band\s+(?:introduces?|compares?|covers?|explains?|presents?|highlights?|shows?|examines?|contrasts?|recommends?)\b/i.test(s)
+      ) {
+        continue;
+      }
+      s = s.replace(
+        /^(?:(?:this|the)\s+(?:core|section|part|segment)|it)\s+(?:skips?|omits?)\s+[^.!?]+?\band\s+(?=(?:introduces?|compares?|covers?|explains?|presents?|highlights?|shows?|examines?|contrasts?|recommends?)\b)/i,
+        ''
+      );
+      s = s.replace(
+        /,?\s*(?:then\s+|and\s+briefly\s+)?(?:asks?\s+for\s+(?:likes?|subscri\w+)(?:\s+and\s+(?:subscri\w+|likes?|comments?))?|skips?\s+(?:a|an|the)\s+(?:promotion|sponsor|self-promo\w*|ad)\b[^,.!?]*)(?:\s+(?:before|prior\s+to)\s+\w+ing\s+[^.!?]+)?(?=[.!?]|$)/gi,
+        ''
+      );
+      s = s.replace(/^(?:in|within)\s+(?:this|the)\s+(?:core|section|segment),?\s+/i, '');
+      s = s.replace(
+        /^(?:this|the)\s+(?:core|section|segment|part|video)\s+(?=(?:frames?|compares?|covers?|examines?|contrasts?|explains?|highlights?|focuses\b|evaluates?|breaks\b|introduces?|reviews?|outlines?|shows?|demonstrates?|argues?|recommends?|tests?|concludes?)\b)/i,
+        ''
+      );
+      s = s.replace(/^(?:the|this)\s+(?:creator|host|presenter|reviewer|speaker)\s+(?:explains?|notes?|states?|mentions?|points?\s+out)\s+that\s+/i, '');
+      s = s.replace(/^(?:the|this)\s+(?:creator|host|presenter|reviewer|speaker)\s+(?:explains?|describes?)\s+(?=(?:the|how|why|each|all|both)\b)/i, 'Covers ');
+      s = s.replace(
+        /^(?:the|this)\s+(?:creator|host|presenter|reviewer|speaker)\s+(?=(?:compares?|contrasts?|recommends?|evaluates?|tests?|highlights?|introduces?|concludes?)\b)/i,
+        ''
+      );
+      s = s.replace(/\s+/g, ' ').replace(/[,;:\-–—\s]+([.!?])$/, '$1').trim();
+      if (!s) continue;
+      s = s[0].toUpperCase() + s.slice(1);
+      if (hadTerminal && !/[.!?…"”’)]$/.test(s)) s += '.';
+      cleanedSentences.push(s);
+    }
+
+    if (!cleanedSentences.length) return { summary: '', fullNotes: '' };
+    const cleanedFull = cleanedSentences.join(' ');
+    if (cleanedSentences.length <= 3 && cleanedFull.length <= 340) {
+      return { summary: cleanedFull, fullNotes: '' };
+    }
+
+    // Condense multi-section notes into a crisp 2-3 sentence executive bottom line while keeping fullNotes expandable.
+    const maxExecLen = 335;
+    if (cleanedSentences[0].length >= maxExecLen) {
+      const condensed = truncateWords(cleanedSentences[0], maxExecLen - 5);
+      return { summary: condensed, fullNotes: cleanedFull !== condensed ? cleanedFull : '' };
+    }
+    const rankedRest = cleanedSentences.slice(1).map((sent, idx) => {
+      const realIdx = idx + 1;
+      let sc = 1;
+      if (STRONG_VERDICT_RE.test(sent)) sc += 3.5;
+      if (VERDICT_CUE_RE.test(sent) || /\b(versus|vs\.?|contrasting|trade-?offs?|choice|most versatile|best for|suits?|standout|winner|overall|automatic|recommend)\b/i.test(sent)) sc += 2.5;
+      if (EVIDENCE_CUE_RE.test(sent)) sc += 1.5;
+      if (realIdx === cleanedSentences.length - 1) sc += 0.8;
+      if (/^(?:It|They|He|She|This\s+(?:one|machine|model|item)|These\s+(?:ones|models))\b/.test(sent)) sc -= 3.0;
+      return { idx: realIdx, sent, sc };
+    }).sort((a, b) => b.sc - a.sc || a.idx - b.idx);
+
+    const chosenIdx = [0];
+    let curLen = cleanedSentences[0].length;
+    for (const cand of rankedRest) {
+      if (chosenIdx.length >= 3) break;
+      if (curLen + 1 + cand.sent.length <= maxExecLen) {
+        chosenIdx.push(cand.idx);
+        curLen += 1 + cand.sent.length;
+      }
+    }
+    chosenIdx.sort((a, b) => a - b);
+    let summary = chosenIdx.map(i => cleanedSentences[i]).join(' ');
+    if (chosenIdx.length === 1 && cleanedSentences[1] && cleanedSentences[0].length < 180) {
+      summary = truncateWords(cleanedSentences[0] + ' ' + cleanedSentences[1], maxExecLen);
+    }
+    return {
+      summary,
+      fullNotes: cleanedFull.length > summary.length + 20 ? cleanedFull : '',
+    };
+  }
+
+  function disambiguateHighlightLabels(highlights, dur) {
+    const counts = new Map();
+    for (const h of highlights) counts.set(h.label, (counts.get(h.label) || 0) + 1);
+    const seen = new Map();
+    return highlights.map((h, idx) => {
+      const total = counts.get(h.label) || 1;
+      if (total <= 1) return h;
+      const occ = (seen.get(h.label) || 0) + 1;
+      seen.set(h.label, occ);
+      if (occ === 1) return h;
+      const colonIdx = h.label.indexOf(':');
+      const prefix = colonIdx > 1 ? h.label.slice(0, colonIdx).trim() : h.label;
+      const isVerdict =
+        (idx === highlights.length - 1 || (dur > 0 && h.start >= dur * 0.72)) &&
+        (STRONG_VERDICT_RE.test(h.preview || '') || /\b(recommend|verdict|overall|winner|best\s+for|choose|worth\s+it|mainly\s+wants)\b/i.test(h.preview || ''));
+      const nextLabel = isVerdict && occ === total
+        ? (colonIdx > 1 ? `${prefix}: Verdict & recommendation` : `${h.label} · Verdict`)
+        : `${h.label} (${occ})`;
+      return { ...h, label: nextLabel };
+    });
   }
 
   function tokenOverlapRatio(aTokens, bTokens) {
@@ -858,15 +999,18 @@
       const txt = unit.text;
       if (isExcluded(unit.start, unit.end)) return -10;
       if (!isCompleteThought(txt, hasPunctuation)) return -10;
+      const cleaned = cleanDigestText(txt);
       let score = 1;
-      if (STRONG_VERDICT_RE.test(txt)) score += 4.5;
+      const hasStrong = STRONG_VERDICT_RE.test(txt);
+      const hasEvidence = EVIDENCE_CUE_RE.test(txt);
+      if (hasStrong) score += 4.5;
       else if (VERDICT_CUE_RE.test(txt)) score += 2.2;
-      if (EVIDENCE_CUE_RE.test(txt)) score += 2.5;
+      if (hasEvidence) score += 2.5;
       if (/[.!]["'”’)]?$/.test(txt)) score += 1.2;
       if (topPeakTimes.some(pt => Math.abs((unit.start + unit.end) / 2 - pt) <= Math.max(10, dur * 0.012))) score += 2.2;
       if (dur > 30 && unit.start >= dur * 0.6 && unit.start <= dur * 0.96) score += 1.2;
-      if (cleanChaps.some(c => unit.start >= c.start && unit.start <= c.start + 18)) score += 0.8;
       if (txt.length >= 45 && txt.length <= 185) score += 0.8;
+      if (TRANSITION_OPEN_RE.test(cleaned) && !hasStrong && !hasEvidence) score = Math.min(score - 4.5, 0.4);
       return score;
     };
 
@@ -874,7 +1018,7 @@
     const goodUnits = scoredUnits.filter(u => u.score > 0);
     const lineTokens = lines
       .filter(l => !isExcluded(l.start, l.end) && !PROMO_LINE_RE.test(l.text) && !FLUFF_LINE_RE.test(l.text))
-      .map(l => ({ ...l, tokens: contentTokens(l.text) }));
+      .map(l => ({ ...l, tokens: contentTokens(l.text), takeTokens: takeawayTokens(l.text) }));
 
     const topicAt = (sec) => {
       if (!cleanChaps.length) return '';
@@ -885,13 +1029,14 @@
       const insideUnits = goodUnits.filter(u => u.end > start + 0.5 && u.start < end - 0.5);
       if (insideUnits.length) {
         const best = [...insideUnits].sort((a, b) => b.score - a.score)[0];
-        const text = cleanDigestText(best.text);
-        return text.length > 96 ? text.slice(0, 95).trimEnd() + '…' : text;
+        return truncateWords(cleanDigestText(best.text), 112);
       }
       const insideLines = lines.filter(l => l.end > start + 0.2 && l.start < end - 0.2 && !PROMO_LINE_RE.test(l.text) && !FLUFF_LINE_RE.test(l.text));
       if (!insideLines.length) return '';
-      const joined = cleanDigestText(insideLines.slice(0, 3).map(l => l.text).join(' '));
-      return joined.length > 96 ? joined.slice(0, 95).trimEnd() + '…' : joined;
+      const nonTransLines = insideLines.length > 1 ? insideLines.filter((l, i) => i > 0 || !TRANSITION_OPEN_RE.test(cleanDigestText(l.text))) : insideLines;
+      const useLines = nonTransLines.length ? nonTransLines : insideLines;
+      const joined = cleanDigestText(useLines.slice(0, 3).map(l => l.text).join(' '));
+      return truncateWords(joined, 112);
     };
     const snapWindow = (rawStart, rawEnd) => {
       let s = Math.max(0, rawStart), e = dur > 0 ? Math.min(dur, rawEnd) : rawEnd;
@@ -958,6 +1103,52 @@
       return merged;
     };
 
+    const minChapSpan = dur >= 720 ? 65 : 30;
+    const rawChapZones = dur >= 180 && cleanChaps.length >= 3
+      ? cleanChaps.map((c, idx) => ({
+          start: c.start,
+          end: idx + 1 < cleanChaps.length ? cleanChaps[idx + 1].start : dur,
+          title: c.title,
+        })).filter(z =>
+          z.end - z.start >= minChapSpan &&
+          !/^(intro|introduction|welcome|sponsor|outro|credits|wrap[\s-]*up)$/i.test(z.title.trim()) &&
+          !isExcluded(z.start, z.end)
+        )
+      : [];
+    const substantiveChaps = rawChapZones.length >= 3 ? rawChapZones : [];
+
+    const bestClipInZone = (z, maxLen = budget.maxClipSec) => {
+      const zoneUnits = goodUnits.filter(u => u.start >= z.start && u.end <= z.end + 4);
+      if (zoneUnits.length) {
+        const bestUnit = zoneUnits
+          .map(u => {
+            const heatHere = cleanHeat.find(h => (u.start + u.end) / 2 >= h.start && (u.start + u.end) / 2 <= h.end);
+            const winEnd = Math.min(z.end, Math.max(u.end, u.start + budget.minClipSec));
+            const clusterScore = zoneUnits
+              .filter(x => x.start >= u.start && x.start < winEnd)
+              .reduce((acc, x) => acc + x.score, 0);
+            return { u, winEnd, rank: clusterScore + (heatHere ? heatHere.score * 3 : 0) };
+          })
+          .sort((a, b) => b.rank - a.rank)[0];
+        const snapped = expandClipContext(bestUnit.u.start, bestUnit.winEnd, maxLen);
+        if (snapped.end - snapped.start >= 4 && !isExcluded(snapped.start, snapped.end)) {
+          return { ...snapped, source: 'captions', rank: bestUnit.rank };
+        }
+      }
+      const zoneHeat = cleanHeat
+        .filter(h => h.start >= z.start && h.end <= z.end + 5 && !isExcluded(h.start, h.end))
+        .sort((a, b) => b.score - a.score)[0];
+      if (zoneHeat) {
+        const mid = (zoneHeat.start + zoneHeat.end) / 2;
+        const half = Math.min(maxLen, Math.max(budget.minClipSec, 18)) / 2;
+        const snapped = expandClipContext(Math.max(z.start, mid - half), Math.min(z.end, mid + half), maxLen);
+        if (snapped.end - snapped.start >= 4 && !isExcluded(snapped.start, snapped.end)) {
+          return { ...snapped, source: 'heatmap', rank: zoneHeat.score * 4 };
+        }
+      }
+      return null;
+    };
+
     // 1) Build playable highlight clips.
     let highlights = [];
     let highlightSource = 'none';
@@ -986,13 +1177,14 @@
         const refinedKeeps = [];
         for (const k of keeps) {
           const kLen = k.end - k.start;
-          if (dur >= 900 && cleanDepth !== 'deep' && kLen > budget.maxClipSec * 1.85 && goodUnits.length) {
+          const focusThreshold = cleanDepth === 'skim' ? budget.maxClipSec * 1.2 : (dur >= 900 && cleanDepth !== 'deep' ? budget.maxClipSec * 1.85 : Infinity);
+          if (kLen > focusThreshold && goodUnits.length) {
             const inside = goodUnits.filter(u => u.start >= k.start && u.end <= k.end).sort((a, b) => b.score - a.score);
             if (inside.length) {
               const anchor = inside[0];
               const subStart = Math.max(k.start, anchor.start);
-              const subEnd = Math.min(k.end, Math.max(anchor.end, subStart + budget.minClipSec + 4));
-              const focused = expandClipContext(subStart, subEnd, budget.maxClipSec * 1.25);
+              const subEnd = Math.min(k.end, Math.max(anchor.end, subStart + budget.minClipSec + (cleanDepth === 'skim' ? 0 : 4)));
+              const focused = expandClipContext(subStart, subEnd, budget.maxClipSec * (cleanDepth === 'skim' ? 1.05 : 1.25));
               if (focused.end - focused.start >= 4) {
                 refinedKeeps.push(focused);
                 continue;
@@ -1009,16 +1201,62 @@
           const peakBoost = topPeakTimes.some(pt => pt >= k.start - 3 && pt <= k.end + 3) ? 3 : 0;
           return { ...k, rank: lineBoost + peakBoost + (mid > dur * 0.6 ? 0.5 : 0) };
         });
+
+        // Guarantee every substantive product/topic chapter is represented even if Auto-Cut marked routine middle chapters as 2x speed.
+        if (substantiveChaps.length >= 3 && cleanDepth !== 'skim') {
+          for (const z of substantiveChaps) {
+            if (selected.length >= Math.max(budget.maxClips, substantiveChaps.length)) break;
+            if (selected.some(k => k.end > z.start + 4 && k.start < z.end - 4)) continue;
+            const fill = bestClipInZone(z, Math.min(26, budget.maxClipSec));
+            if (fill && !selected.some(k => fill.start < k.end + 3 && fill.end > k.start - 3)) {
+              selected.push({ start: fill.start, end: fill.end, rank: (fill.rank || 2) + 1.5 });
+            }
+          }
+          selected.sort((a, b) => a.start - b.start);
+        }
+
+        // Scale Skim vs Balanced vs Deep cleanly when cutPlan keeps are used.
+        if (cleanDepth === 'skim' && selected.length > 2) {
+          const byRank = [...selected].sort((a, b) => b.rank - a.rank);
+          const skimPicked = [];
+          let skimSum = 0;
+          for (const item of byRank) {
+            if (skimPicked.length >= budget.maxClips) break;
+            const len = item.end - item.start;
+            if (skimPicked.length >= 2 && skimSum + len > budget.targetSec * 1.45) continue;
+            skimPicked.push(item);
+            skimSum += len;
+          }
+          selected = skimPicked.sort((a, b) => a.start - b.start);
+        } else if (cleanDepth === 'deep' && goodUnits.length) {
+          let deepSum = selected.reduce((acc, k) => acc + (k.end - k.start), 0);
+          if (deepSum < budget.targetSec * 0.8 && selected.length < budget.maxClips) {
+            const extraCands = [...goodUnits].sort((a, b) => b.score - a.score);
+            for (const u of extraCands) {
+              if (selected.length >= budget.maxClips || deepSum >= budget.targetSec) break;
+              const snapped = expandClipContext(u.start, Math.max(u.end, u.start + budget.minClipSec), budget.maxClipSec);
+              if (snapped.end - snapped.start < 4 || isExcluded(snapped.start, snapped.end)) continue;
+              if (selected.some(k => snapped.start < k.end + 6 && snapped.end > k.start - 6)) continue;
+              selected.push({ start: snapped.start, end: snapped.end, rank: u.score });
+              deepSum += snapped.end - snapped.start;
+            }
+            selected.sort((a, b) => a.start - b.start);
+          }
+        }
+
         if (selected.length > budget.maxClips) {
           selected = [...selected].sort((a, b) => b.rank - a.rank).slice(0, budget.maxClips).sort((a, b) => a.start - b.start);
         }
-        highlights = selected.map((k, idx) => ({
-          start: Math.round(k.start * 10) / 10,
-          end: Math.round(k.end * 10) / 10,
-          label: topicAt(k.start) || `Highlight ${idx + 1}`,
-          preview: previewAt(k.start, k.end),
-          source: cutPlan?.aiModel ? 'ai' : 'plan',
-        }));
+        highlights = disambiguateHighlightLabels(
+          selected.map((k, idx) => ({
+            start: Math.round(k.start * 10) / 10,
+            end: Math.round(k.end * 10) / 10,
+            label: topicAt(k.start) || `Highlight ${idx + 1}`,
+            preview: previewAt(k.start, k.end),
+            source: cutPlan?.aiModel ? 'ai' : 'plan',
+          })),
+          dur
+        );
         highlightSource = cutPlan?.aiModel ? 'ai' : 'plan';
       }
     }
@@ -1056,6 +1294,12 @@
               if (picked.some(p => Math.abs((p.start + p.end) / 2 - mid) < budget.minSpacing) || overlapsPicked(cand.start, cand.end)) {
                 continue;
               }
+              if (substantiveChaps.length >= 3 && cleanDepth !== 'skim') {
+                const candChap = substantiveChaps.find(z => mid >= z.start && mid < z.end);
+                const chapAlreadyHasPick = candChap && picked.some(p => p.end > candChap.start + 4 && p.start < candChap.end - 4);
+                const uncoveredCount = substantiveChaps.filter(z => !picked.some(p => p.end > z.start + 4 && p.start < z.end - 4)).length;
+                if (chapAlreadyHasPick && budget.maxClips - picked.length <= uncoveredCount) continue;
+              }
               let lo = cand.i, hi = cand.i;
               const floor = Math.max(median, cand.score * (cleanDepth === 'deep' ? 0.55 : 0.65));
               while (lo > 0 && cleanHeat[lo - 1].score >= floor && cand.end - cleanHeat[lo - 1].start <= maxPeakSpan && !isExcluded(cleanHeat[lo - 1].start, cleanHeat[lo - 1].end)) lo--;
@@ -1079,15 +1323,20 @@
         }
       }
 
-      // Pass B: On longer videos (>= 12 min), guarantee chapter / timeline-zone coverage so later sections are never starved.
+      // Pass B: Guarantee chapter coverage on multi-chapter videos (>= 3 substantive chapters) and timeline-zone coverage on >= 12 min videos.
       const isLongVideo = dur >= 720;
-      if (isLongVideo && picked.length < budget.maxClips && pickedDuration() < budget.targetSec * 0.92 && (goodUnits.length || cleanHeat.length >= 4)) {
-        const zones = cleanChaps.length >= 3
-          ? cleanChaps.map((c, idx) => ({
-              start: c.start,
-              end: idx + 1 < cleanChaps.length ? cleanChaps[idx + 1].start : dur,
-              title: c.title,
-            })).filter(z => z.end - z.start >= 75 && !/^(intro|introduction|welcome|sponsor|outro|credits)$/i.test(z.title.trim()))
+      const wantChapterBalance = substantiveChaps.length >= 3 && cleanDepth !== 'skim';
+      const passBMaxSec = wantChapterBalance
+        ? Math.max(budget.targetSec * 1.15, substantiveChaps.length * (budget.minClipSec + 8))
+        : budget.targetSec * 1.05;
+      if (
+        (isLongVideo || wantChapterBalance) &&
+        picked.length < budget.maxClips &&
+        (wantChapterBalance || pickedDuration() < budget.targetSec * 0.92) &&
+        (goodUnits.length || cleanHeat.length >= 4)
+      ) {
+        const zones = substantiveChaps.length >= 3
+          ? substantiveChaps
           : (() => {
               const count = Math.min(10, Math.max(4, Math.floor(dur / 480)));
               const span = dur / count;
@@ -1095,36 +1344,11 @@
             })();
 
         for (const z of zones) {
-          if (picked.length >= budget.maxClips || pickedDuration() >= budget.targetSec * 1.05) break;
+          if (picked.length >= budget.maxClips || pickedDuration() >= passBMaxSec) break;
           if (picked.some(p => p.end > z.start + 5 && p.start < z.end - 5)) continue;
-          const zoneUnits = goodUnits.filter(u => u.start >= z.start && u.end <= z.end + 4);
-          if (zoneUnits.length) {
-            const bestUnit = zoneUnits
-              .map(u => {
-                const heatHere = cleanHeat.find(h => (u.start + u.end) / 2 >= h.start && (u.start + u.end) / 2 <= h.end);
-                const winEnd = Math.min(z.end, Math.max(u.end, u.start + budget.minClipSec));
-                const clusterScore = zoneUnits
-                  .filter(x => x.start >= u.start && x.start < winEnd)
-                  .reduce((acc, x) => acc + x.score, 0);
-                return { u, winEnd, rank: clusterScore + (heatHere ? heatHere.score * 3 : 0) };
-              })
-              .sort((a, b) => b.rank - a.rank)[0];
-            const snapped = expandClipContext(bestUnit.u.start, bestUnit.winEnd, budget.maxClipSec);
-            if (snapped.end - snapped.start >= 4 && !isExcluded(snapped.start, snapped.end) && !overlapsPicked(snapped.start, snapped.end, 5)) {
-              picked.push({ ...snapped, source: 'captions' });
-              continue;
-            }
-          }
-          const zoneHeat = cleanHeat
-            .filter(h => h.start >= z.start && h.end <= z.end + 5 && !isExcluded(h.start, h.end))
-            .sort((a, b) => b.score - a.score)[0];
-          if (zoneHeat) {
-            const mid = (zoneHeat.start + zoneHeat.end) / 2;
-            const half = Math.min(budget.maxClipSec, Math.max(budget.minClipSec, 18)) / 2;
-            const snapped = expandClipContext(Math.max(z.start, mid - half), Math.min(z.end, mid + half), budget.maxClipSec);
-            if (snapped.end - snapped.start >= 4 && !isExcluded(snapped.start, snapped.end) && !overlapsPicked(snapped.start, snapped.end, 5)) {
-              picked.push({ ...snapped, source: 'heatmap' });
-            }
+          const zonePick = bestClipInZone(z, wantChapterBalance && !isLongVideo ? Math.min(28, budget.maxClipSec) : budget.maxClipSec);
+          if (zonePick && !overlapsPicked(zonePick.start, zonePick.end, 5)) {
+            picked.push({ start: zonePick.start, end: zonePick.end, source: zonePick.source });
           }
         }
       }
@@ -1170,13 +1394,16 @@
         const usedHeat = coalesced.some(p => p.source.includes('heatmap'));
         const usedCaps = coalesced.some(p => p.source.includes('captions'));
         const usedChaps = coalesced.some(p => p.source.includes('chapters'));
-        highlights = coalesced.map((p, idx) => ({
-          start: p.start,
-          end: p.end,
-          label: p.chapterTitle || topicAt(p.start) || (p.source === 'poi' ? 'Community highlight' : p.source.includes('heatmap') ? `Peak ${idx + 1}` : `Key point ${idx + 1}`),
-          preview: previewAt(p.start, p.end),
-          source: p.source,
-        }));
+        highlights = disambiguateHighlightLabels(
+          coalesced.map((p, idx) => ({
+            start: p.start,
+            end: p.end,
+            label: p.chapterTitle || topicAt(p.start) || (p.source === 'poi' ? 'Community highlight' : p.source.includes('heatmap') ? `Peak ${idx + 1}` : `Key point ${idx + 1}`),
+            preview: previewAt(p.start, p.end),
+            source: p.source,
+          })),
+          dur
+        );
         highlightSource = usedPoi && usedHeat ? 'poi+heatmap'
           : usedPoi ? (lines.length ? 'poi+captions' : 'poi')
           : usedHeat ? (lines.length || usedCaps ? 'heatmap+captions' : 'heatmap')
@@ -1185,12 +1412,15 @@
       }
     }
 
-    // 2) Build bottom-line summary (single coherent conclusion/overview — never glue chopped fragments).
+    // 2) Build bottom-line summary (crisp executive conclusion/overview — zero prompt jargon or mid-word chops).
     let summary = '';
+    let fullNotes = '';
     let verdictUnit = null;
-    const aiSummary = typeof cutPlan?.summary === 'string' ? cutPlan.summary.replace(/^Verified section notes:\s*/i, '').trim() : '';
-    if (aiSummary) {
-      summary = aiSummary;
+    const rawAiSummary = typeof cutPlan?.summary === 'string' ? cutPlan.summary.trim() : '';
+    const cleanedAi = rawAiSummary ? cleanExecutiveSummary(rawAiSummary) : { summary: '', fullNotes: '' };
+    if (cleanedAi.summary) {
+      summary = cleanedAi.summary;
+      fullNotes = cleanedAi.fullNotes;
     } else if (goodUnits.length) {
       verdictUnit = [...goodUnits].sort((a, b) => {
         const va = a.score + (STRONG_VERDICT_RE.test(a.text) ? 3.5 : VERDICT_CUE_RE.test(a.text) ? 1.5 : 0) + (dur > 30 && a.start >= dur * 0.55 ? 1.2 : 0);
@@ -1205,7 +1435,7 @@
       } else {
         summary = verdictText;
       }
-      if (summary.length > 320) summary = summary.slice(0, 319).trimEnd() + '…';
+      summary = truncateWords(summary, 320);
     } else if (cleanChaps.length) {
       summary = 'Topics covered: ' + cleanChaps.slice(0, 6).map(c => c.title).join(' · ');
     } else if (highlights.length) {
@@ -1214,25 +1444,95 @@
       summary = 'No captions or replay graph available yet for this video.';
     }
 
-    // 3) Build takeaways with timestamps (excluding the verdict sentence when other distinct takeaways exist).
+    // 3) Build takeaways with IDF + chapter-subject + chunk-hint timestamp anchoring, deduplication, and chronological order.
     let takeaways = [];
     const aiTakeaways = Array.isArray(cutPlan?.takeaways) ? cutPlan.takeaways.filter(t => typeof t === 'string' && t.trim()) : [];
     if (aiTakeaways.length) {
-      takeaways = aiTakeaways.slice(0, 6).map(raw => {
-        const text = raw.trim();
-        const toks = contentTokens(text);
-        let bestLine = null, bestOverlap = 0;
-        if (toks.length >= 2 && lineTokens.length) {
-          for (const l of lineTokens) {
-            const ov = tokenOverlapRatio(toks, l.tokens);
-            if (ov > bestOverlap && ov >= 0.34) {
-              bestOverlap = ov;
-              bestLine = l;
+      const hintList = Array.isArray(cutPlan?.takeawayHints) ? cutPlan.takeawayHints : [];
+      const chapRanges = cleanChaps.map((c, idx) => ({
+        start: c.start,
+        end: idx + 1 < cleanChaps.length ? cleanChaps[idx + 1].start : (dur || Infinity),
+        tokens: new Set(takeawayTokens(c.title)),
+      }));
+      const anchorPool = [];
+      for (const u of sentenceUnits) {
+        if (isExcluded(u.start, u.end) || PROMO_LINE_RE.test(u.text) || FLUFF_LINE_RE.test(u.text)) continue;
+        const toks = takeawayTokens(u.text);
+        if (toks.length) anchorPool.push({ start: u.start, end: u.end, tokens: toks });
+      }
+      for (let i = 0; i < lineTokens.length; i++) {
+        const cur = lineTokens[i];
+        if (cur.takeTokens.length) anchorPool.push({ start: cur.start, end: cur.end, tokens: cur.takeTokens });
+        if (i + 1 < lineTokens.length && lineTokens[i + 1].start - cur.end <= 3) {
+          const pairToks = [...new Set([...cur.takeTokens, ...lineTokens[i + 1].takeTokens])];
+          if (pairToks.length) anchorPool.push({ start: cur.start, end: lineTokens[i + 1].end, tokens: pairToks });
+        }
+      }
+      const df = new Map();
+      for (const a of anchorPool) {
+        for (const tok of new Set(a.tokens)) df.set(tok, (df.get(tok) || 0) + 1);
+      }
+      const docCount = Math.max(1, anchorPool.length);
+      const idfWeight = (tok) => 1 + Math.log((docCount + 1) / ((df.get(tok) || 0) + 1));
+
+      const usedStarts = [];
+      const mapped = aiTakeaways.slice(0, budget.maxTakeaways).map((raw, idx) => {
+        let text = raw.replace(/\s+/g, ' ').trim();
+        if (text) text = text[0].toUpperCase() + text.slice(1);
+        if (text.split(/\s+/).length >= 4 && /[a-z0-9%"'”’)]$/i.test(text) && !/[.!?…"”’)]$/.test(text)) {
+          text += '.';
+        }
+        const toks = [...new Set(takeawayTokens(text))];
+        const subjectToks = new Set(takeawayTokens(text).slice(0, 3));
+        const hint = hintList.find(h => typeof h?.text === 'string' && h.text.trim().toLowerCase() === raw.trim().toLowerCase());
+        let bestAnchor = null, bestScore = 0;
+
+        if (toks.length >= 1 && anchorPool.length) {
+          const totalWeight = toks.reduce((sum, tok) => sum + idfWeight(tok) * (subjectToks.has(tok) ? 1.35 : 1), 0);
+          const matchingChaps = chapRanges.filter(cr => {
+            for (const st of subjectToks) if (cr.tokens.has(st)) return true;
+            return false;
+          });
+          for (const cand of anchorPool) {
+            const candSet = new Set(cand.tokens);
+            let sharedWeight = 0, sharedCount = 0, maxSharedIdf = 0;
+            for (const tok of toks) {
+              if (candSet.has(tok)) {
+                const w = idfWeight(tok);
+                sharedWeight += w * (subjectToks.has(tok) ? 1.35 : 1);
+                sharedCount++;
+                if (w > maxSharedIdf) maxSharedIdf = w;
+              }
+            }
+            if (!sharedCount) continue;
+            if (toks.length >= 4 && sharedCount < 2 && maxSharedIdf < 2.8) continue;
+            const weightedRecall = totalWeight > 0 ? sharedWeight / totalWeight : 0;
+            const precision = sharedCount / Math.max(2, candSet.size);
+            let score = weightedRecall * 0.82 + Math.min(1, precision * 1.5) * 0.18;
+            if (matchingChaps.length && matchingChaps.length < chapRanges.length) {
+              const mid = (cand.start + cand.end) / 2;
+              if (matchingChaps.some(cr => mid >= cr.start - 3 && mid <= cr.end + 3)) score += 0.18;
+              else score -= 0.08;
+            }
+            if (hint && Number.isFinite(hint.minStart) && Number.isFinite(hint.maxEnd)) {
+              if (cand.start >= hint.minStart - 3 && cand.start <= hint.maxEnd + 3) score += 0.30;
+              else if (cand.start < hint.minStart - 35 || cand.start > hint.maxEnd + 35) score -= 0.22;
+            }
+            if (usedStarts.some(st => Math.abs(st - cand.start) < 4)) score -= 0.14;
+            if (score > bestScore && score >= 0.30 && weightedRecall >= 0.26) {
+              bestScore = score;
+              bestAnchor = cand;
             }
           }
         }
-        return { text, start: bestLine ? Math.round(bestLine.start * 10) / 10 : null };
+        const start = bestAnchor ? Math.round(bestAnchor.start * 10) / 10 : null;
+        if (start !== null) usedStarts.push(start);
+        return { text, start, _idx: idx };
       });
+
+      const withTs = mapped.filter(m => m.start !== null).sort((a, b) => a.start - b.start || a._idx - b._idx);
+      const withoutTs = mapped.filter(m => m.start === null);
+      takeaways = [...withTs, ...withoutTs].map(({ text, start }) => ({ text, start }));
     } else if (goodUnits.length) {
       const pool = goodUnits.length >= 3 && verdictUnit ? goodUnits.filter(u => u !== verdictUnit) : goodUnits;
       const ranked = [...pool].sort((a, b) => b.score - a.score);
@@ -1255,7 +1555,7 @@
     const savedPercent = totalDuration > 0 && reelDuration > 0
       ? Math.max(0, Math.min(99, Math.round((1 - reelDuration / totalDuration) * 100)))
       : 0;
-    const sourceLabel = cutPlan?.aiModel || aiSummary || aiTakeaways.length
+    const sourceLabel = cutPlan?.aiModel || cleanedAi.summary || aiTakeaways.length
       ? 'AI + Captions'
       : highlightSource === 'poi+heatmap' ? 'Community highlight + Most Replayed'
       : highlightSource === 'poi+captions' ? 'Community highlight + Captions'
@@ -1268,6 +1568,7 @@
 
     return {
       summary,
+      fullNotes,
       takeaways,
       highlights,
       depth: cleanDepth,
@@ -1279,7 +1580,7 @@
       savedSeconds,
       savedPercent,
       sourceLabel,
-      aiPowered: !!(cutPlan?.aiModel || aiSummary || aiTakeaways.length),
+      aiPowered: !!(cutPlan?.aiModel || cleanedAi.summary || aiTakeaways.length),
     };
   }
 

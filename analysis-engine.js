@@ -173,7 +173,7 @@
     'Preserve actual review findings, product specifications, buying advice comparing sellers, and instructions about the video\'s subject; a store link in the description alone is not evidence of a spoken advert. ' +
     'Include all of the promotional pitch but stop before substantive content resumes. If a caption mixes valuable content with a pitch, keep it. ' +
     (pass==='review' ? 'Independently verify the draft, refine its boundaries, protect key facts/results and search the ENTIRE core for missed sponsor reads, self-promotion and pacing opportunities. Check speed proposals as faster viewing (2x–3x, nothing is deleted), not as deletion: confirm draft speed sections whenever the passage is routine unboxing/setup play-by-play, reaction filler, chatty backstory, transitions or repetition rather than shrinking them into tiny fragments; only revert speed to keep where concrete specs, warnings, problem diagnoses or results/verdicts are spoken. Do not rubber-stamp unsupported skips. Resolve low-confidence uncertainty to keep. ' : '') +
-    'Return compact JSON using the supplied schema. Keep each reason under 10 words. Evidence quotes for speed/skip must be 12–120 characters long and copied verbatim from the captions; keep sections may use an empty quote. Keep the summary under 60 words and return at most 3 short takeaways. Summary and takeaways refer only to this core; empty takeaways are allowed. ' +
+    'Return compact JSON using the supplied schema. Keep each reason under 10 words. Evidence quotes for speed/skip must be 12–120 characters long and copied verbatim from the captions; keep sections may use an empty quote. Write summary as 1–2 direct, self-contained executive sentences (under 45 words) stating the substantive findings, comparisons or verdicts in coreFirst..coreLast — never write meta-narration ("the core", "this core", "this section", "the video", "the creator") and never mention skipped promotions, subscribe asks or transitions. Return 0–3 crisp takeaway sentences stating concrete facts or recommendations from coreFirst..coreLast; empty takeaways are allowed. ' +
     'Chapters are major topic changes within the core (typically 0–3 per core, at least ~25s apart) with a firstLine ID and specific short title — never mark minor sub-steps, individual reactions, or rapid-fire mentions every few seconds. In a structured review of distinct apps or products, mark the start of each main item. ' +
     'Mentions list resources actually discussed; use an exact URL from the description only, otherwise use an empty URL. Empty chapters and mentions are allowed.';
 
@@ -190,12 +190,13 @@
   async function run({transcript,duration,description='',title='',pacing='balanced',request,current=()=>true,onProgress=()=>{},playhead=null,maxChunks=90,concurrency=1}) {
     pacing=pacing==='quick'?'quick':'balanced';
     const lines=prepare(transcript,duration),chunks=chunksFor(lines);
-    const state={total:chunks.length,done:0,checked:0,lines:lines.length,rejected:0,recoveries:0,requests:0,audit:newAudit(),errors:[],failures:[],segments:[],summaries:[],takeaways:[],chapters:[],mentions:[]};
+    const state={total:chunks.length,done:0,checked:0,lines:lines.length,rejected:0,recoveries:0,requests:0,audit:newAudit(),errors:[],failures:[],segments:[],summaries:[],takeaways:[],takeawayItems:[],chapters:[],mentions:[]};
     const chunkNotes=[];
     const syncNotes=()=>{
       chunkNotes.sort((a,b)=>a.first-b.first);
       state.summaries=chunkNotes.filter(n=>n.summary).map(n=>n.summary);
       state.takeaways=chunkNotes.flatMap(n=>n.takeaways);
+      state.takeawayItems=chunkNotes.flatMap(n=>n.takeaways.map(text=>({text,minStart:n.minStart,maxEnd:n.maxEnd})));
       state.mentions=chunkNotes.flatMap(n=>n.mentions);
       state.chapters.sort((a,b)=>a.start-b.start);
       state.segments.sort((a,b)=>a.start-b.start);
@@ -251,7 +252,7 @@
             String(description).includes(m.url)) url=m.url.slice(0,300);} catch { /* Unverified URL stays plain text. */ }
           mentions.push({name:m.name.trim().slice(0,60),url});
         }
-        chunkNotes.push({first:chunk.first,summary,takeaways,mentions});
+        chunkNotes.push({first:chunk.first,minStart:lines[chunk.first]?.start??0,maxEnd:lines[chunk.last]?.end??duration,summary,takeaways,mentions});
       } catch(error) {
         if (!current()) throw error;
         // Retry only an explicitly truncated response, never an ambiguous lost

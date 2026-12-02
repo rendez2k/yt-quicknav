@@ -730,6 +730,7 @@
     document.querySelectorAll(".yqn-cp-row[data-start]").forEach(row => {
       row.classList.toggle("yqn-current-section", time >= Number(row.dataset.start) && time < Number(row.dataset.end));
     });
+    syncTldrPlayheadUI(time);
   }
 
   function buildPlaybackStatus() {
@@ -1556,9 +1557,10 @@
   }
 
   let tldrPanelPosRaf = 0;
+  let tldrNotesExpandedFor = null;
   function onTldrPanelViewportChange(e) {
     const panel = document.getElementById("yqn-tldr-panel");
-    if (!panel || (e && e.type === "scroll" && e.target === panel)) return;
+    if (!panel || (e && e.type === "scroll" && e.target && panel.contains(e.target))) return;
     if (tldrPanelPosRaf) return;
     tldrPanelPosRaf = requestAnimationFrame(() => {
       tldrPanelPosRaf = 0;
@@ -1566,26 +1568,58 @@
     });
   }
 
+  function syncTldrPlayheadUI(timeOverride) {
+    const panel = document.getElementById("yqn-tldr-panel");
+    if (!panel) return;
+    const t = Number.isFinite(timeOverride) ? timeOverride : (isAdPlaying() ? 0 : (getVideoEl()?.currentTime || 0));
+    panel.querySelectorAll(".yqn-tldr-clip[data-start]").forEach((el) => {
+      const s = Number(el.dataset.start);
+      const e = Number(el.dataset.end);
+      el.classList.toggle("current", Number.isFinite(s) && Number.isFinite(e) && t >= s - 0.5 && t <= e + 0.5);
+    });
+    const takeRows = [...panel.querySelectorAll(".yqn-tldr-takeaway[data-start]")];
+    let activeTake = null;
+    for (const row of takeRows) {
+      const s = Number(row.dataset.start);
+      if (Number.isFinite(s) && s <= t + 1 && t - s <= 45) activeTake = row;
+    }
+    for (const row of takeRows) row.classList.toggle("current", row === activeTake);
+  }
+
   function positionTldrPanel() {
     const panel = document.getElementById("yqn-tldr-panel");
     if (!panel) return;
     const margin = 8;
+    const masthead = document.getElementById("masthead-container");
+    const mastBottom = masthead ? Math.max(0, Math.min(72, masthead.getBoundingClientRect().bottom)) : 0;
+    const minTop = window.innerHeight >= 480 ? Math.max(margin, mastBottom + 6) : margin;
     const anchor =
       document.getElementById("yqn-tldr-btn") ||
       document.getElementById("yqn-cut-btn") ||
       document.getElementById(BAR_ID);
     if (!anchor || !anchor.getClientRects().length) {
-      panel.style.maxHeight = Math.max(200, window.innerHeight - 84) + "px";
-      panel.style.top = "68px";
+      panel.style.maxHeight = Math.max(220, window.innerHeight - minTop - margin) + "px";
+      panel.style.top = minTop + "px";
       panel.style.left = Math.max(margin, window.innerWidth - panel.offsetWidth - margin) + "px";
       return;
     }
     const r = anchor.getBoundingClientRect();
-    const below = Math.max(0, window.innerHeight - r.bottom - margin - 6);
-    const above = Math.max(0, r.top - margin - 6);
-    const useAbove = below < Math.min(580, panel.scrollHeight) && above > below;
-    panel.style.maxHeight = Math.min(window.innerHeight - margin * 2, useAbove ? above : below) + "px";
-    const top = useAbove ? Math.max(margin, r.top - 6 - panel.offsetHeight) : Math.max(margin, r.bottom + 6);
+    const belowTop = Math.max(minTop, r.bottom + 6);
+    const below = Math.max(0, window.innerHeight - belowTop - margin);
+    const above = Math.max(0, r.top - 6 - minTop);
+    const naturalHeight =
+      (panel.querySelector(".yqn-tldr-head")?.offsetHeight || 48) +
+      (panel.querySelector(".yqn-tldr-actions")?.offsetHeight || 44) +
+      (panel.querySelector(".yqn-tldr-depth")?.offsetHeight || 34) +
+      (panel.querySelector(".yqn-tldr-body")?.scrollHeight || 320);
+    const useAbove = below < Math.min(520, naturalHeight) && above > below && above >= 220;
+    const availHeight = Math.max(
+      200,
+      Math.min(window.innerHeight - minTop - margin, useAbove ? above : Math.max(below, window.innerHeight - minTop - margin))
+    );
+    panel.style.maxHeight = availHeight + "px";
+    const rawTop = useAbove ? r.top - 6 - panel.offsetHeight : belowTop;
+    const top = Math.max(minTop, Math.min(rawTop, window.innerHeight - panel.offsetHeight - margin));
     panel.style.top = top + "px";
     panel.style.left = Math.max(margin, Math.min(r.left, window.innerWidth - panel.offsetWidth - margin)) + "px";
   }
@@ -1843,7 +1877,31 @@
       }
     });
 
-    actions.append(playBtn, presetBtn, copyBtn);
+    actions.appendChild(playBtn);
+    if (reelActive && tldrReel.clips.length > 1) {
+      const prevClipBtn = document.createElement("button");
+      prevClipBtn.type = "button";
+      prevClipBtn.id = "yqn-tldr-prev-clip";
+      prevClipBtn.className = "yqn-tldr-action yqn-tldr-action-nav";
+      prevClipBtn.textContent = "⏮";
+      prevClipBtn.title = "Previous highlight clip";
+      prevClipBtn.setAttribute("aria-label", "Previous highlight clip");
+      prevClipBtn.disabled = tldrReel.idx <= 0;
+      prevClipBtn.addEventListener("click", () => startTldrReel(tldrReel.clips, tldrReel.idx - 1));
+
+      const nextClipBtn = document.createElement("button");
+      nextClipBtn.type = "button";
+      nextClipBtn.id = "yqn-tldr-next-clip";
+      nextClipBtn.className = "yqn-tldr-action yqn-tldr-action-nav";
+      nextClipBtn.textContent = "⏭";
+      nextClipBtn.title = "Next highlight clip";
+      nextClipBtn.setAttribute("aria-label", "Next highlight clip");
+      nextClipBtn.disabled = tldrReel.idx >= tldrReel.clips.length - 1;
+      nextClipBtn.addEventListener("click", () => startTldrReel(tldrReel.clips, tldrReel.idx + 1));
+
+      actions.append(prevClipBtn, nextClipBtn);
+    }
+    actions.append(presetBtn, copyBtn);
     panel.appendChild(actions);
 
     const activeDepth = digest.depth || settings.tldrDepth || "balanced";
@@ -1903,15 +1961,33 @@
     }
 
     if (digest.summary) {
+      const hasMoreNotes = !!(digest.fullNotes && digest.fullNotes !== digest.summary);
+      const notesExpanded = hasMoreNotes && tldrNotesExpandedFor === vid;
       const sumBox = document.createElement("div");
       sumBox.className = "yqn-tldr-summary";
+      const sumHeadRow = document.createElement("div");
+      sumHeadRow.className = "yqn-tldr-sec-head-row";
       const sumHead = document.createElement("div");
       sumHead.className = "yqn-tldr-sec-head";
       sumHead.textContent = "Bottom line";
+      sumHeadRow.appendChild(sumHead);
+      if (hasMoreNotes) {
+        const toggleNotesBtn = document.createElement("button");
+        toggleNotesBtn.type = "button";
+        toggleNotesBtn.id = "yqn-tldr-notes-toggle";
+        toggleNotesBtn.className = "yqn-tldr-notes-toggle";
+        toggleNotesBtn.textContent = notesExpanded ? "Concise summary" : "Full section notes";
+        toggleNotesBtn.setAttribute("aria-expanded", String(notesExpanded));
+        toggleNotesBtn.addEventListener("click", () => {
+          tldrNotesExpandedFor = notesExpanded ? null : vid;
+          renderTldrPanel();
+        });
+        sumHeadRow.appendChild(toggleNotesBtn);
+      }
       const sumText = document.createElement("div");
       sumText.className = "yqn-tldr-summary-text";
-      sumText.textContent = digest.summary;
-      sumBox.append(sumHead, sumText);
+      sumText.textContent = notesExpanded ? digest.fullNotes : digest.summary;
+      sumBox.append(sumHeadRow, sumText);
       body.appendChild(sumBox);
     }
 
@@ -1927,6 +2003,7 @@
         const row = document.createElement("div");
         row.className = "yqn-tldr-takeaway";
         if (item.start !== null && Number.isFinite(item.start)) {
+          row.dataset.start = String(item.start);
           const tsBtn = document.createElement("button");
           tsBtn.type = "button";
           tsBtn.className = "yqn-tldr-ts";
@@ -1965,9 +2042,12 @@
       const clipList = document.createElement("div");
       clipList.className = "yqn-tldr-clips";
       digest.highlights.forEach((clip, idx) => {
+        const isPlayingClip = reelActive && tldrReel.idx === idx;
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "yqn-tldr-clip" + (reelActive && tldrReel.idx === idx ? " active" : "");
+        btn.className = "yqn-tldr-clip" + (isPlayingClip ? " active" : "");
+        btn.dataset.start = String(clip.start);
+        btn.dataset.end = String(clip.end);
         const top = document.createElement("div");
         top.className = "yqn-tldr-clip-top";
         const ts = document.createElement("span");
@@ -1976,10 +2056,17 @@
         const lbl = document.createElement("span");
         lbl.className = "yqn-tldr-clip-label";
         lbl.textContent = clip.label;
+        top.append(ts, lbl);
+        if (isPlayingClip) {
+          const stateBadge = document.createElement("span");
+          stateBadge.className = "yqn-tldr-clip-state";
+          stateBadge.textContent = "▶ Playing";
+          top.appendChild(stateBadge);
+        }
         const dur = document.createElement("span");
         dur.className = "yqn-tldr-clip-dur";
         dur.textContent = `${Math.max(1, Math.round(clip.end - clip.start))}s`;
-        top.append(ts, lbl, dur);
+        top.appendChild(dur);
         btn.appendChild(top);
         if (clip.preview) {
           const prev = document.createElement("div");
@@ -2003,6 +2090,7 @@
 
     panel.appendChild(body);
     if (prevScroll > 0) body.scrollTop = prevScroll;
+    syncTldrPlayheadUI();
     positionTldrPanel();
   }
 
@@ -2980,6 +3068,7 @@
                 aiSummary: hit.info.aiSummary || hit.summary || "",
                 aiChaptersArr: hit.info.aiChaptersArr || hit.chapters || null,
                 aiTakeawaysArr: hit.info.aiTakeawaysArr || hit.takeaways || null,
+                aiTakeawayHints: hit.info.aiTakeawayHints || hit.takeawayHints || null,
                 aiMentionsArr: hit.info.aiMentionsArr || hit.mentions || null,
               }
             : null;
@@ -2990,6 +3079,7 @@
             summary: hit.summary || null,
             chapters: hit.chapters || null,
             takeaways: hit.takeaways || null,
+            takeawayHints: hit.takeawayHints || null,
             mentions: hit.mentions || null,
           });
         } else {
@@ -2999,7 +3089,7 @@
     });
   }
 
-  async function setCachedPlan(videoId, segments, aiModel, summary, chapters, takeaways, mentions, info) {
+  async function setCachedPlan(videoId, segments, aiModel, summary, chapters, takeaways, mentions, info, takeawayHints) {
     // Never cache incomplete plans — a transient failure shouldn't stick.
     if (!Array.isArray(segments) || planWarnings(info)) return;
     const settingsKey = planSettingsKey();
@@ -3009,6 +3099,7 @@
       delete compactInfo.aiSummary;
       delete compactInfo.aiChaptersArr;
       delete compactInfo.aiTakeawaysArr;
+      delete compactInfo.aiTakeawayHints;
       delete compactInfo.aiMentionsArr;
     }
     const entry = {
@@ -3021,6 +3112,7 @@
       summary: summary || null,
       chapters: chapters && chapters.length ? chapters : null,
       takeaways: takeaways && takeaways.length ? takeaways : null,
+      takeawayHints: takeawayHints && takeawayHints.length ? takeawayHints : null,
       mentions: mentions && mentions.length ? mentions : null,
     };
     const response=await chrome.runtime.sendMessage({type:'yqn-cache-put',videoId,entry});
@@ -3211,6 +3303,7 @@
         aiModel: info?.aiModelUsed || (info?.jevCount ? "jev-latest" : null),
         jevCount: info?.jevCount || 0, summary: info?.aiSummary || null,
         chapters: info?.aiChaptersArr || null, takeaways: info?.aiTakeawaysArr || null,
+        takeawayHints: info?.aiTakeawayHints || null,
         mentions: info?.aiMentionsArr || null,
       };
       reapplyCutEdits();
@@ -3279,7 +3372,7 @@
       if (cached) {
         publish(cached.segments, cached.info || {
           aiModelUsed: cached.aiModel, aiSummary: cached.summary, aiChaptersArr: cached.chapters,
-          aiTakeawaysArr: cached.takeaways, aiMentionsArr: cached.mentions
+          aiTakeawaysArr: cached.takeaways, aiTakeawayHints: cached.takeawayHints, aiMentionsArr: cached.mentions
         });
         finished=true;usedCache=true;
         return;
@@ -3292,7 +3385,7 @@
       publish(segments, info);
       const incomplete = !!planWarnings(info);
       if (!incomplete) await setCachedPlan(videoId, segments, cutPlan.aiModel, cutPlan.summary,
-        cutPlan.chapters, cutPlan.takeaways, cutPlan.mentions, info);
+        cutPlan.chapters, cutPlan.takeaways, cutPlan.mentions, info, cutPlan.takeawayHints);
       if (!incomplete && settings.channelMemory !== false) rememberChannelCuts(videoId, segments);
       finished=true;
       dlog("[YQN] cut plan", {videoId, segments, cached: !incomplete});
@@ -4066,8 +4159,26 @@
           ". Visual-only gaps stay unchanged.";
         if (!result.complete) info.thoroughError = result.errors.join(" ") || "Unverified sections kept";
         info.aiModelUsed = result.checked > 0 ? activeThoroughModel : null;
-        info.aiSummary = result.summaries.length ? "Verified section notes: " + YqnAnalysis.sampleAcross(result.summaries, 4).join(" ").slice(0, 900) : "";
-        info.aiTakeawaysArr = YqnAnalysis.sampleAcross([...new Set(result.takeaways)], 8);
+        const sampledSummaries = YqnAnalysis.sampleAcross(result.summaries, 4).map((s) => s.trim()).filter(Boolean);
+        let joinedSummaries = sampledSummaries.join(" ");
+        if (joinedSummaries.length > 1100) {
+          const cut = joinedSummaries.slice(0, 1100);
+          const sentEnd = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+          joinedSummaries = sentEnd >= 240 ? cut.slice(0, sentEnd + 1) : cut.replace(/\s+\S*$/, "") + "…";
+        }
+        info.aiSummary = joinedSummaries ? "Verified section notes: " + joinedSummaries : "";
+        const seenTake = new Set();
+        const uniqueTakeItems = (result.takeawayItems || []).filter((it) => {
+          const k = String(it?.text || "").trim().toLowerCase();
+          if (!k || seenTake.has(k)) return false;
+          seenTake.add(k);
+          return true;
+        });
+        const sampledTakeItems = uniqueTakeItems.length
+          ? YqnAnalysis.sampleAcross(uniqueTakeItems, 8)
+          : YqnAnalysis.sampleAcross([...new Set(result.takeaways)], 8).map((text) => ({ text }));
+        info.aiTakeawaysArr = sampledTakeItems.map((it) => it.text);
+        info.aiTakeawayHints = sampledTakeItems.filter((it) => Number.isFinite(it.minStart) && Number.isFinite(it.maxEnd));
         info.aiChaptersArr = YqnTopics.clean(result.chapters, duration);
         info.aiMentionsArr = result.mentions.filter((m, i, a) => a.findIndex((x) => x.name.toLowerCase() === m.name.toLowerCase()) === i).slice(0, 15);
         info.aiCut = result.segments.filter((s) => s.action !== "keep").length;
