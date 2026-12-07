@@ -1,4 +1,4 @@
-importScripts("video-tools-model.js", "usage-ledger.js", "plan-cache.js", "prepare-worker.js");
+importScripts("plan-cache.js", "video-tools-model.js", "usage-ledger.js", "prepare-worker.js");
 
 /* YouTube Quick Nav + Cinema — background fetch proxy.
  * Content scripts run in the page's origin, so their cross-origin calls are

@@ -1,5 +1,11 @@
 # YouTube Quick Nav + Cinema
 
+## Self-healing extension storage quota (`AI usage could not be saved`), rolled-up usage ledger & Watch Later timeout prevention — 1.49.1 (7 December 2026)
+
+- **Fixes `"AI usage could not be saved. No new request was authorised."` (`chrome.storage.local` 10 MB quota exhaustion):** Automatically purges orphaned legacy `cutCacheV1..cutCacheV15` blobs on startup, rolls up settled 90-day usage ledger entries per `(day, videoId, status)` without losing daily or per-video totals, caps steady-state plan and channel-shingle caches, and self-heals transparently on any storage quota write error.
+- **Stops systemic Thorough errors immediately & deduplicates section alerts:** Aborts remaining unstarted Thorough sections on systemic ledger/auth failures instead of hammering every chunk, and groups identical `Section 1..N` failures into one concise alert line (`Sections 1–6: ...`).
+- **Prevents Watch Later background preparation 20-minute timeouts:** Reports background tab failures cleanly if preference loading stalls under background throttling, recovers storage quota inside `prepare-worker.js`, and pauses the batch immediately on systemic AI/storage errors instead of hanging until `"Preparation timed out; unfinished videos left unchanged"`.
+
 ## Smarter `⚡ TL;DR` mode: crisp executive summaries, accurate chronological takeaways, chapter-balanced highlight reels & live reel controls — 1.49.0 (2 December 2026)
 
 - **Crisp executive Bottom Line + expandable section notes:** Condenses multi-section AI summaries into a clean 2–3 sentence executive Bottom Line with a one-click **Full section notes** toggle, strips internal prompt phrasing (`"The core..."`, `"This core..."`) and skipped-promo narration (`"It skips a promotion..."`, `"asks for likes and subscriptions"`), and never chops sentences mid-word.
@@ -683,7 +689,7 @@ immediately. Refresh open video tabs after reloading/updating the extension.
 
 ## Packaging for a friend (no keys shared)
 
-Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.49.0.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
+Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.49.1.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
 
 ## Development checks
 

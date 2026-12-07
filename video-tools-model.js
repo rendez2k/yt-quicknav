@@ -47,9 +47,11 @@
       everyVideo:!!settings.autoCut,noDailyLimit:!(Number(settings.aiDailyBudget)>0)};
   }
   function totals(ledger, videoId, today = day()) {
-    const entries=Object.values(ledger?.entries || {});
-    const sum=rows=>({usd:rows.reduce((s,r)=>s+number(r.usd),0),calls:rows.length,
-      uncertain:rows.filter(r=>r.status!=='reported').length,unpriced:rows.filter(r=>r.usd===null).length,
+    const entries=Object.values(ledger?.entries || {}).filter(r=>r && typeof r==='object');
+    const count=r=>Number.isInteger(r.calls) && r.calls>0 ? r.calls : 1;
+    const sum=rows=>({usd:rows.reduce((s,r)=>s+number(r.usd),0),calls:rows.reduce((s,r)=>s+count(r),0),
+      uncertain:rows.reduce((s,r)=>s+(Number.isInteger(r.uncertain) && r.uncertain>=0 ? r.uncertain : (r.status!=='reported' ? count(r) : 0)),0),
+      unpriced:rows.reduce((s,r)=>s+(r.usd===null ? count(r) : 0),0),
       tokens:rows.reduce((s,r)=>s+number(r.tokens),0)});
     return {day:today,today:sum(entries.filter(r=>r.day===today)),video:sum(entries.filter(r=>r.videoId===videoId))};
   }
@@ -249,7 +251,7 @@
     ['filler','Tangent / filler'],
     ['poi_highlight','Highlight (point of interest)'],
   ];
-  function sponsorBlockPayload({videoId,start,end,duration,category='sponsor',userId,version='1.49.0'}={}) {
+  function sponsorBlockPayload({videoId,start,end,duration,category='sponsor',userId,version='1.49.1'}={}) {
     if (typeof videoId!=='string'||!/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw new Error('This video does not have a valid 11-character YouTube video ID.');
     if (!sbCategories.some(([id])=>id===category)) throw new Error('Choose a valid SponsorBlock category.');
     if (typeof userId!=='string'||userId.trim().length<16) throw new Error('Local SponsorBlock submitter ID could not be generated.');
@@ -272,7 +274,7 @@
       endTime:Math.round(r.end*1000)/1000,
       category,
       userID:userId.trim(),
-      userAgent:`YouTubeQuickNav/${String(version||'1.49.0').replace(/[^\w.-]/g,'')}`,
+      userAgent:`YouTubeQuickNav/${String(version||'1.49.1').replace(/[^\w.-]/g,'')}`,
       actionType:isPoi?'poi':'skip',
     };
     if (Number.isFinite(duration)&&duration>0) out.videoDuration=Math.round(duration*1000)/1000;

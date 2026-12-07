@@ -174,8 +174,9 @@
   }
 
   function readLocal(keys) {
+    const timeoutMs = globalThis.YqnPreparation?.role && !globalThis.YqnPreparation.viewing ? 10000 : 3000;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Saved preferences did not load")), 2000);
+      const timer = setTimeout(() => reject(new Error("Saved preferences did not load")), timeoutMs);
       try {
         chrome.storage.local.get(keys, (value) => {
           clearTimeout(timer);
@@ -3400,8 +3401,13 @@
         if (finished && cutPlan?.videoId===videoId) announcePlan(cutPlan.segments,usedCache);
         updateCutButton();
         renderCutPanelIfOpen();
-        if(globalThis.YqnPreparation?.role==='video')await globalThis.YqnPreparation.finish(cutIgnored?'ignored':
-          /budget|spending limit/i.test(planWarnings(lastPlanInfo))?'budget':finished&&!planWarnings(lastPlanInfo)?'ready':'incomplete');
+        if(globalThis.YqnPreparation?.role==='video'){
+          const warn=planWarnings(lastPlanInfo);
+          await globalThis.YqnPreparation.finish(cutIgnored?'ignored':
+            /budget|spending limit/i.test(warn)?'budget':
+            /AI usage could not be saved|usage service unavailable|HTTP (?:401|403)\b|credit balance/i.test(warn)?'halted':
+            finished&&!warn?'ready':'incomplete');
+        }
       }
     }
   }
@@ -4157,7 +4163,7 @@
           `${result.checked}/${result.lines} caption lines checked · ${result.done}/${result.total} sections processed` +
           (result.rejected ? ` · ${result.rejected} uncertain caption decisions kept` : "") +
           ". Visual-only gaps stay unchanged.";
-        if (!result.complete) info.thoroughError = result.errors.join(" ") || "Unverified sections kept";
+        if (!result.complete) info.thoroughError = YqnAnalysis.summarizeErrors(result.errors) || "Unverified sections kept";
         info.aiModelUsed = result.checked > 0 ? activeThoroughModel : null;
         const sampledSummaries = YqnAnalysis.sampleAcross(result.summaries, 4).map((s) => s.trim()).filter(Boolean);
         let joinedSummaries = sampledSummaries.join(" ");
@@ -5421,7 +5427,17 @@
     channelMemoryQueue = channelMemoryQueue.then(async () => {
       const store = await readLocal([CHANNEL_MEMORY_KEY]);
       const memory = YqnSignals.rememberSpans(store[CHANNEL_MEMORY_KEY], channelId, videoId, spans);
-      if (alive()) await new Promise((resolve) => chrome.storage.local.set({ [CHANNEL_MEMORY_KEY]: memory }, () => resolve(void chrome.runtime.lastError)));
+      if (alive()) {
+        const writeErr = await new Promise((resolve) =>
+          chrome.storage.local.set({ [CHANNEL_MEMORY_KEY]: memory }, () => resolve(chrome.runtime.lastError || null))
+        );
+        if (writeErr && alive()) {
+          const trimmed = YqnSignals.rememberSpans(store[CHANNEL_MEMORY_KEY], channelId, videoId, spans, Date.now(), { maxChannels: 20, maxHashes: 15000 });
+          await new Promise((resolve) =>
+            chrome.storage.local.set({ [CHANNEL_MEMORY_KEY]: trimmed }, () => resolve(void chrome.runtime.lastError))
+          );
+        }
+      }
     }).catch((e) => dlog("[YQN] channel memory write failed", e?.message));
   }
 
@@ -5974,15 +5990,16 @@
         const curVid = getVideoId();
         const dur = getMainVideoDuration() || v.duration || 0;
         const listId = new URLSearchParams(location.search).get("list") || "";
-        const canAdvance = YqnControls.shouldAutoAdvancePlaylist({
+        const isPlaylistOutro = YqnControls.shouldAutoAdvancePlaylist({
           autoAdvancePlaylist: settings.autoAdvancePlaylist,
           listId,
           playing: !v.paused,
           duration: dur,
           seg,
-          alreadyAdvanced: outroAdvancedFor === curVid,
+          alreadyAdvanced: false,
         });
-        const nextBtn = canAdvance
+        if (isPlaylistOutro && outroAdvancedFor === curVid) return;
+        const nextBtn = isPlaylistOutro
           ? document.querySelector?.('.ytp-next-button:not([aria-disabled="true"])')
           : null;
         if (nextBtn) {
@@ -6263,6 +6280,7 @@
     if(!globalThis.YqnPreparation?.role||globalThis.YqnPreparation.viewing){enableCinema();applyAudioChain();}
     try { await loadVideoPreferences(pageVideo); }
     catch {
+      if(globalThis.YqnPreparation?.role==='video')await globalThis.YqnPreparation.finish('incomplete');
       if (pageVideo === getVideoId()) toast("Saved Auto-Cut preferences could not load. Refresh to retry.");
       return;
     }

@@ -375,3 +375,70 @@ test('model cost warning accounts for Thorough analysis making ~30 requests per 
   assert.ok(Math.abs(sonnet.perVideo-0.498)<1e-9,String(sonnet.perVideo));
   assert.equal(sonnet.ratio,199);
 });
+test('v1.49.1: usage ledger rolls up settled entries, preserves exact totals, and self-heals when chrome.storage.local hits QUOTA_BYTES',async()=>{
+  const today=m.day();
+  const entries={};
+  // 20 videos x 30 Thorough requests = 600 individual settled entries
+  for (let v=0;v<20;v++) {
+    for (let r=0;r<30;r++) {
+      entries[`req-${v}-${r}`]={
+        day:today,
+        videoId:`video${String(v).padStart(6,'0')}`,
+        model:'claude-haiku-5-5',
+        usd:0.0008,
+        status:r===0?'estimated':'reported',
+        tokens:4200,
+      };
+    }
+  }
+  const storage={
+    cutCacheV12:{oldBlob:'x'.repeat(25000)},
+    cutCacheV15:{oldBlob:'y'.repeat(25000)},
+    cutCacheV16:Object.fromEntries(Array.from({length:65},(_,i)=>[`vid${String(i).padStart(8,'0')}`,{ts:i,segments:[{start:0,end:10,action:'skip',reason:'z'.repeat(200)}]}])),
+    yqnUsageV1:{entries},
+  };
+  const beforeTotals=m.totals(storage.yqnUsageV1,'video000003',today);
+  assert.equal(beforeTotals.today.calls,600);
+  assert.equal(beforeTotals.video.calls,30);
+  assert.equal(beforeTotals.video.uncertain,1);
+
+  // Enforce a strict byte quota smaller than initial bloated storage so uncompacted writes throw QUOTA_BYTES.
+  const quotaBytes=45000;
+  let listener;
+  const ctx=vm.createContext({
+    crypto:require('node:crypto').webcrypto,
+    chrome:{
+      runtime:{id:'test',onMessage:{addListener:fn=>{listener=fn;}}},
+      storage:{
+        local:{
+          get:async k=>({[k]:structuredClone(storage[k])}),
+          remove:async keys=>{for(const k of [].concat(keys))delete storage[k];},
+          set:async patch=>{
+            const candidate={...storage,...structuredClone(patch)};
+            if (JSON.stringify(candidate).length>quotaBytes) throw new Error('Resource::kQuotaBytes quota exceeded');
+            Object.assign(storage,structuredClone(patch));
+          },
+        },
+        sync:{get:async defaults=>({...defaults,aiDailyBudget:5,aiVideoBudget:1})},
+      },
+    },
+  });
+  vm.runInContext(source('plan-cache.js'),ctx);
+  vm.runInContext(source('video-tools-model.js'),ctx);
+  vm.runInContext(source('usage-ledger.js'),ctx);
+  const call=msg=>new Promise(resolve=>listener(msg,{id:'test'},resolve));
+
+  const res=await call({type:'yqn-usage-reserve',model:'claude-haiku-5-5',bytes:2000,output:500,videoId:'video000003'});
+  assert.equal(res.ok,true,`Expected transparent quota recovery on reserve, got: ${res.error}`);
+  assert.equal('cutCacheV12' in storage,false,'Orphaned cutCacheV12 purged');
+  assert.equal('cutCacheV15' in storage,false,'Orphaned cutCacheV15 purged');
+  assert.ok(Object.keys(storage.cutCacheV16).length<=40,'Bloated cutCacheV16 trimmed during quota recovery');
+  assert.ok(Object.keys(storage.yqnUsageV1.entries).length<=45,'600 settled calls rolled up into compact per-video aggregates');
+
+  await call({type:'yqn-usage-settle',id:res.id,usage:{input_tokens:1000,output_tokens:200}});
+  const after=await call({type:'yqn-usage-read',videoId:'video000003'});
+  assert.equal(after.today.calls,601,'Call count preserved across rollup + new call');
+  assert.equal(after.video.calls,31,'Per-video call count preserved across rollup + new call');
+  assert.equal(after.video.uncertain,1,'Uncertain count preserved across rollup');
+  assert.equal(after.video.tokens,30*4200+1200,'Token sum preserved across rollup');
+});

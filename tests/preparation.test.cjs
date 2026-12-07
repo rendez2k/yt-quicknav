@@ -232,3 +232,12 @@ test('extension update automatically starts Watch Later refresh when watchLaterP
   assert.equal(h.state().running,true);
   assert.equal(h.state().job.kind,'playlist');
 });
+test('v1.49.1: halted systemic AI/storage status pauses Watch Later batch immediately without hanging until timeout',async()=>{
+  const h=await harness();
+  await h.msg({type:'yqn-prepare-start'});
+  await h.msg({type:'yqn-prepare-list',ids},h.jobSender());
+  await h.msg({type:'yqn-prepare-done',status:'halted'},h.jobSender());
+  assert.equal(h.state().running,false);
+  assert.match(h.state().message,/Paused: AI service or storage error/);
+  assert.equal(h.tabs.size,0,'Preparation tab closed cleanly on halted status');
+});

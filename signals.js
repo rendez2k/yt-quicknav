@@ -170,7 +170,7 @@
   // Add a video's spans to the stored memory, bounded by channels, videos per
   // channel and total stored hashes (oldest first out).
   function rememberSpans(memory, channelId, videoId, spans, now = Date.now(),
-    { maxVideos = 15, maxChannels = 60, maxHashes = 120000 } = {}) {
+    { maxVideos = 15, maxChannels = 60, maxHashes = 45000 } = {}) {
     const mem = memory && typeof memory === 'object' && memory.channels ? memory : { channels: {} };
     if (!channelId || !videoId) return mem;
     const ch = mem.channels[channelId] || { t: now, videos: {} };

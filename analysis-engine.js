@@ -264,10 +264,11 @@
         }
         const errMsg = error.message || 'request failed';
         const isBudget = /budget/i.test(errMsg);
+        const isSystemicAbort = isBudget || /HTTP (?:401|403)\b|credit balance|AI usage could not be saved|usage service unavailable/i.test(errMsg);
         state.errors.push(`Section ${chunk.label}: ${errMsg}`);
         state.failures.push({start:lines[chunk.first].start,end:lines[chunk.last].end,phase,
           code:error.code==='YQN_OUTPUT_LIMIT'?'response_limit':isBudget?'budget':'request_failed'});
-        if (isBudget || /HTTP (?:401|403)\b|credit balance/i.test(errMsg)) queue.length = 0;
+        if (isSystemicAbort) queue.length = 0;
       } finally {
         reserved-=remaining;
       }
@@ -314,5 +315,32 @@
     }
     return result;
   }
-  globalThis.YqnAnalysis={schema,prepare,chunksFor,validateSections,reconcile,run,sampleAcross,kindOf,learn,suggestions,auditText};
+  function summarizeErrors(errors) {
+    if (!Array.isArray(errors) || !errors.length) return '';
+    const grouped=new Map(),order=[];
+    for (const raw of errors) {
+      const str=String(raw || '').trim();
+      if (!str) continue;
+      const m=str.match(/^Section\s+(\S+):\s+(.+)$/);
+      if (m) {
+        const msg=m[2].trim();
+        if (!grouped.has(msg)) { grouped.set(msg,[]); order.push({type:'section',msg}); }
+        grouped.get(msg).push(m[1]);
+      } else if (!order.some(o=>o.type==='plain' && o.msg===str)) {
+        order.push({type:'plain',msg:str});
+      }
+    }
+    return order.map(item=>{
+      if (item.type==='plain') return item.msg;
+      const secs=grouped.get(item.msg) || [];
+      if (secs.length===1) return `Section ${secs[0]}: ${item.msg}`;
+      if (secs.length<=3) return `Sections ${secs.join(', ')}: ${item.msg}`;
+      const nums=secs.map(Number);
+      const contiguous=nums.every((n,i)=>Number.isInteger(n) && (i===0 || n===nums[i-1]+1));
+      return contiguous
+        ? `Sections ${secs[0]}–${secs[secs.length-1]}: ${item.msg}`
+        : `Sections ${secs.slice(0,3).join(', ')} (+${secs.length-3} more): ${item.msg}`;
+    }).join(' ');
+  }
+  globalThis.YqnAnalysis={schema,prepare,chunksFor,validateSections,reconcile,run,sampleAcross,summarizeErrors,kindOf,learn,suggestions,auditText};
 })();

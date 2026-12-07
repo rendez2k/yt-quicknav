@@ -6,7 +6,18 @@
   let serial=Promise.resolve();
   function locked(fn){const previous=serial;const task=(async()=>{try{await previous;}catch{}return fn();})();serial=task;return task;}
   const read=async()=> (await chrome.storage.local.get(KEY))[KEY] || {running:false,recent:{},message:'Not started'};
-  const save=s=>chrome.storage.local.set({[KEY]:s});
+  async function saveLocal(patch){
+    try{await chrome.storage.local.set(patch);}
+    catch{
+      if(YqnCache.reclaimQuota){
+        try{await YqnCache.reclaimQuota(chrome.storage.local,{aggressive:false,extraPatch:patch});return;}catch{}
+        await YqnCache.reclaimQuota(chrome.storage.local,{aggressive:true,extraPatch:patch});
+      }else{
+        await chrome.storage.local.set(patch);
+      }
+    }
+  }
+  const save=s=>saveLocal({[KEY]:s});
   const config=()=>chrome.storage.sync.get({...YqnCache.defaults,autoCut:false,watchLaterPrepare:false,prepareBatchSize:0,autoIgnoreMusic:true,minCutMinutes:2,aiDailyBudget:0,aiVideoBudget:0});
   const batchLimit=c=>{const n=Math.floor(Number(c?.prepareBatchSize));if(Number.isFinite(n)&&n>=1&&n<=50)return n;return (c?.aiHighlights&&c?.anthropicKey)||(c?.jevCuts&&c?.typesafeKey)?5:15;};
   const identity=c=>JSON.stringify([YqnCache.key(c),c.autoIgnoreMusic,c.minCutMinutes,c.aiDailyBudget,c.aiVideoBudget]);
@@ -120,8 +131,8 @@
       if(msg.type==='yqn-cache-remove')delete cache[msg.videoId];
       else if(Array.isArray(msg.entry?.segments)&&(msg.entry.segments.length||msg.entry.complete))cache[msg.videoId]=msg.entry;
       const ids=Object.keys(cache).sort((a,b)=>(cache[b].ts||0)-(cache[a].ts||0));
-      for(const id of ids.slice(300))delete cache[id];
-      await chrome.storage.local.set({[YqnCache.storageKey]:cache});return {ok:true};
+      for(const id of ids.slice(150))delete cache[id];
+      await saveLocal({[YqnCache.storageKey]:cache});return {ok:true};
     }
     const s=await read();
     if(msg.type==='yqn-prepare-status')return {ok:true,running:s.running,message:s.message,ready:s.ready||0,failed:s.failed||0};
@@ -153,17 +164,19 @@
       await advance(s);return {ok:true};
     }
     if(msg.type==='yqn-prepare-done'&&s.job.kind==='video'){
-      const status=['ready','ignored','budget'].includes(msg.status)?msg.status:'incomplete';
+      const status=['ready','ignored','budget','halted'].includes(msg.status)?msg.status:'incomplete';
       const c=await config();
       s.recent[s.job.videoId]={at:Date.now(),key:identity(c),status};
       if(status==='ready')s.ready++;else if(status==='ignored'){s.skipped++;s.attempted=Math.max(0,s.attempted-1);}else s.failed++;
       await retire(s);
-      if(status==='budget')await stop(s,'Paused: AI spending limit reached');else await advance(s);
+      if(status==='budget')await stop(s,'Paused: AI spending limit reached');
+      else if(status==='halted')await stop(s,'Paused: AI service or storage error — open Auto-Cut for details');
+      else await advance(s);
       return {ok:true};
     }
     return {ok:false};
   }
-  async function ensureAlarm(){const c=await config();if(c.watchLaterPrepare){if(!await chrome.alarms.get(ALARM))await chrome.alarms.create(ALARM,{delayInMinutes:30,periodInMinutes:30});}else await chrome.alarms.clear(ALARM);
+  async function ensureAlarm(){await YqnCache.purgeLegacy?.(chrome.storage.local);const c=await config();if(c.watchLaterPrepare){if(!await chrome.alarms.get(ALARM))await chrome.alarms.create(ALARM,{delayInMinutes:30,periodInMinutes:30});}else await chrome.alarms.clear(ALARM);
     if((await read()).running&&!await chrome.alarms.get(TICK))await chrome.alarms.create(TICK,{periodInMinutes:1});}
   chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     if(!msg?.type?.startsWith('yqn-prepare-')&&!['yqn-cache-put','yqn-cache-remove'].includes(msg?.type))return;

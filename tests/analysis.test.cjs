@@ -268,3 +268,27 @@ test('playhead-first scheduling verifies the viewer current section first and st
   assert.ok(order.includes(0));
   assert.equal(r.summaries[0],'S-0');
 });
+test('v1.49.1: systemic ledger/storage errors abort remaining Thorough sections immediately and summarizeErrors deduplicates section walls',async()=>{
+  const long=Array.from({length:180},(_,i)=>({start:i*10,end:(i+1)*10,text:'Detailed explanation and walkthrough of step '+i}));
+  let calls=0;
+  const r=await A.run({transcript:long,duration:1800,concurrency:2,request:async()=>{
+    calls++;
+    await new Promise(res=>setTimeout(res,10));
+    throw new Error('AI usage could not be saved. No new request was authorised.');
+  }});
+  assert.equal(r.complete,false);
+  assert.ok(calls<=2,`Systemic ledger error should abort remaining queue after in-flight workers, got ${calls} calls`);
+  const summary=A.summarizeErrors(r.errors);
+  assert.equal((summary.match(/AI usage could not be saved/g)||[]).length,1,`Expected deduplicated error summary, got: ${summary}`);
+  assert.equal(
+    A.summarizeErrors([
+      'Section 1: AI usage could not be saved. No new request was authorised.',
+      'Section 2: AI usage could not be saved. No new request was authorised.',
+      'Section 3: AI usage could not be saved. No new request was authorised.',
+      'Section 4: AI usage could not be saved. No new request was authorised.',
+      'Section 5: AI usage could not be saved. No new request was authorised.',
+      'Section 6: AI usage could not be saved. No new request was authorised.',
+    ]),
+    'Sections 1–6: AI usage could not be saved. No new request was authorised.'
+  );
+});
