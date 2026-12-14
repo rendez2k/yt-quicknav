@@ -259,7 +259,7 @@
           <span class="savings-lbl">All-time</span>
         </div>
       </div>
-      <p class="savings-breakdown" id="savedBreakdown">Watch videos with Auto-Cut or TL;DR to track time saved.</p>
+      <p class="savings-breakdown" id="savedBreakdown">Watch videos with Auto-Cut, faster normal speed, or TL;DR to track time saved.</p>
     </div>
 
     <div class="row">
@@ -341,7 +341,7 @@
       <input type="checkbox" id="showTldr" />
     </div>
     <div class="row">
-      <label for="showSpeed" title="Click to cycle 1×–2×, scroll wheel for ±0.1×, Shift+click to pin for channel">⏩ Speed (pill &amp; wheel)</label>
+      <label for="showSpeed" title="Click to cycle 1×, 1.05×, 1.1×, 1.15×, 1.25×…, scroll wheel ±0.05×, Shift+click to pin for channel, Alt+click to set default">⏩ Speed (pill &amp; wheel)</label>
       <input type="checkbox" id="showSpeed" />
     </div>
     <div class="row">
@@ -502,6 +502,21 @@
     <div class="row sub keytest">
       <span id="typesafeKeyStatus" class="keystatus"></span>
       <button type="button" id="testTypesafeKey" class="mini">Test key</button>
+    </div>
+    <div class="row sub">
+      <label for="normalSpeed" title="Default playback speed for normal (kept) parts of every video while Auto-Cut still plays dull parts at your higher Speed-through rate">Normal playback speed</label>
+      <select id="normalSpeed">
+        <option value="1">1× (standard)</option>
+        <option value="1.05">1.05×</option>
+        <option value="1.1">1.1×</option>
+        <option value="1.15">1.15×</option>
+        <option value="1.2">1.2×</option>
+        <option value="1.25">1.25×</option>
+        <option value="1.35">1.35×</option>
+        <option value="1.5">1.5×</option>
+        <option value="1.75">1.75×</option>
+        <option value="2">2×</option>
+      </select>
     </div>
     <div class="row sub">
       <label for="speedRate">Speed-through rate</label>

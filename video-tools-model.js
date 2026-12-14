@@ -251,7 +251,7 @@
     ['filler','Tangent / filler'],
     ['poi_highlight','Highlight (point of interest)'],
   ];
-  function sponsorBlockPayload({videoId,start,end,duration,category='sponsor',userId,version='1.49.1'}={}) {
+  function sponsorBlockPayload({videoId,start,end,duration,category='sponsor',userId,version='1.50.0'}={}) {
     if (typeof videoId!=='string'||!/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw new Error('This video does not have a valid 11-character YouTube video ID.');
     if (!sbCategories.some(([id])=>id===category)) throw new Error('Choose a valid SponsorBlock category.');
     if (typeof userId!=='string'||userId.trim().length<16) throw new Error('Local SponsorBlock submitter ID could not be generated.');
@@ -274,7 +274,7 @@
       endTime:Math.round(r.end*1000)/1000,
       category,
       userID:userId.trim(),
-      userAgent:`YouTubeQuickNav/${String(version||'1.49.1').replace(/[^\w.-]/g,'')}`,
+      userAgent:`YouTubeQuickNav/${String(version||'1.50.0').replace(/[^\w.-]/g,'')}`,
       actionType:isPoi?'poi':'skip',
     };
     if (Number.isFinite(duration)&&duration>0) out.videoDuration=Math.round(duration*1000)/1000;
@@ -342,9 +342,9 @@
   }
   function sanitizeLifetimeSavings(raw) {
     if (!raw||typeof raw!=='object'||Array.isArray(raw)) return null;
-    const buckets=['skip','speed','silence','reel'];
+    const buckets=['skip','speed','pace','silence','reel'];
     const cleanCounts=obj=>{
-      const out={skip:0,speed:0,silence:0,reel:0};
+      const out={skip:0,speed:0,pace:0,silence:0,reel:0};
       if (!obj||typeof obj!=='object'||Array.isArray(obj)) return out;
       for (const b of buckets) {
         const n=Number(obj[b]);

@@ -261,20 +261,24 @@ test('sponsorBlockPayload supports poi_highlight point-of-interest submissions a
     videoId:'videoAAAAAA',start:650,end:650,duration:600,category:'poi_highlight',userId:'0123456789abcdef0123456789abcdef'
   }),/within this video/);
 
-  const defaults={autoCut:true,showSpeed:true,showThumbBadges:true,autoAdvancePlaylist:true,anthropicKey:'',typesafeKey:''};
+  const defaults={autoCut:true,normalSpeed:1,showSpeed:true,showThumbBadges:true,autoAdvancePlaylist:true,anthropicKey:'',typesafeKey:''};
+  const syncStore={...defaults,normalSpeed:1.1};
   const localStore={
     yqnLifetimeSavingsV1:{
       version:1,
-      byDay:{'2026-11-11':{skip:90,speed:30,silence:10,reel:20}},
-      total:{skip:90,speed:30,silence:10,reel:20},
+      byDay:{'2026-11-11':{skip:90,speed:30,pace:45,silence:10,reel:20}},
+      total:{skip:90,speed:30,pace:45,silence:10,reel:20},
       videosCount:3,
       recentVideos:['videoAAAAAA','videoBBBBBB','videoCCCCCC'],
     },
   };
-  const backup=m.buildBackup(defaults,localStore,defaults);
+  const backup=m.buildBackup(syncStore,localStore,defaults);
   assert.ok(backup.local.yqnLifetimeSavingsV1);
+  assert.equal(backup.settings.normalSpeed,1.1);
   const parsed=m.parseBackup(JSON.stringify(backup),defaults);
+  assert.equal(parsed.syncPatch.normalSpeed,1.1);
   assert.equal(parsed.localPatch.yqnLifetimeSavingsV1.total.skip,90);
+  assert.equal(parsed.localPatch.yqnLifetimeSavingsV1.total.pace,45);
   assert.equal(parsed.localPatch.yqnLifetimeSavingsV1.videosCount,3);
 });
 

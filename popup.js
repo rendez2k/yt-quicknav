@@ -10,6 +10,7 @@ const VALUE_FIELDS = {
   jevInputPrice: "number",
   anthropicKey: "string",
   typesafeKey: "string",
+  normalSpeed: "number",
   speedRate: "number",
   aiModel: "string",
   minCutMinutes: "number",
@@ -233,12 +234,13 @@ async function refreshTimeSaved() {
       const parts = [];
       if (s.breakdown.skip >= 1) parts.push(`Skips ${formatSavedDuration(s.breakdown.skip)}`);
       if (s.breakdown.speed >= 1) parts.push(`Speed-ups ${formatSavedDuration(s.breakdown.speed)}`);
+      if (s.breakdown.pace >= 1) parts.push(`Normal speed ${formatSavedDuration(s.breakdown.pace)}`);
       if (s.breakdown.silence >= 1) parts.push(`Dead air ${formatSavedDuration(s.breakdown.silence)}`);
       if (s.breakdown.reel >= 1) parts.push(`TL;DR ${formatSavedDuration(s.breakdown.reel)}`);
       if (s.videosCount > 0) parts.push(`${s.videosCount} video${s.videosCount === 1 ? "" : "s"}`);
       breakdownEl.textContent = parts.join(" · ");
     } else {
-      breakdownEl.textContent = "Watch videos with Auto-Cut or TL;DR to track time saved.";
+      breakdownEl.textContent = "Watch videos with Auto-Cut, faster normal speed, or TL;DR to track time saved.";
     }
   } catch {
     breakdownEl.textContent = "Time saved unavailable.";
@@ -263,7 +265,7 @@ void refreshTimeSaved();
 
 const UPDATE_STORAGE_KEY = "yqnUpdateStatusV1";
 const UPDATE_TTL_MS = 12 * 60 * 60 * 1000;
-const currentExtVersion = chrome.runtime?.getManifest?.()?.version || "1.49.1";
+const currentExtVersion = chrome.runtime?.getManifest?.()?.version || "1.50.0";
 const extVersionEl = document.getElementById("extVersion");
 if (extVersionEl) extVersionEl.textContent = `v${currentExtVersion}`;
 

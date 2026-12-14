@@ -100,7 +100,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
         summary:'Fixture summary',takeaways:['Fixture takeaway'],mentions:[]
       })}]}});
     });
-    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.49.1';
+    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.50.0';
     await context.route('https://api.github.com/**', async route => {
       const headers={'access-control-allow-origin':'*','content-type':'application/json'};
       return route.fulfill({status:200,headers,json:{
@@ -1247,18 +1247,21 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await page.evaluate(()=>document.querySelector('video').pause());
       await tools().getByRole('button',{name:'Close',exact:true}).click();
 
-      // 4) Inline speed pill: click cycles 1x -> 1.25x, wheel steps +0.1x -> 1.35x, Shift+click pins channel speed.
+      // 4) Inline speed pill: click cycles micro-steps 1x -> 1.05x -> 1.1x, wheel steps +0.05x -> 1.15x, Shift+click pins channel speed.
       const speedBtn=page.locator('#yqn-speed-btn');
       await speedBtn.click();
-      await page.waitForFunction(()=>Math.abs((document.querySelector('video')?.playbackRate||0)-1.25)<0.01);
-      assert.equal(await speedBtn.locator('.yqn-speed-label').textContent(),'1.25×');
+      await page.waitForFunction(()=>Math.abs((document.querySelector('video')?.playbackRate||0)-1.05)<0.01);
+      assert.equal(await speedBtn.locator('.yqn-speed-label').textContent(),'1.05×');
+      await speedBtn.click();
+      await page.waitForFunction(()=>Math.abs((document.querySelector('video')?.playbackRate||0)-1.1)<0.01);
+      assert.equal(await speedBtn.locator('.yqn-speed-label').textContent(),'1.1×');
       await speedBtn.dispatchEvent('wheel',{deltaY:-100});
-      await page.waitForFunction(()=>Math.abs((document.querySelector('video')?.playbackRate||0)-1.35)<0.01);
-      assert.equal(await speedBtn.locator('.yqn-speed-label').textContent(),'1.35×');
+      await page.waitForFunction(()=>Math.abs((document.querySelector('video')?.playbackRate||0)-1.15)<0.01);
+      assert.equal(await speedBtn.locator('.yqn-speed-label').textContent(),'1.15×');
       await speedBtn.click({modifiers:['Shift']});
-      await page.waitForFunction(()=>document.querySelector('#yqn-speed-btn .yqn-speed-label')?.textContent==='1.35× ★');
+      await page.waitForFunction(()=>document.querySelector('#yqn-speed-btn .yqn-speed-label')?.textContent==='1.15× ★');
       const savedSpeed=await worker.evaluate(()=>chrome.storage.local.get('yqnChannelSpeedV1:UCfixtureA'));
-      assert.equal(savedSpeed['yqnChannelSpeedV1:UCfixtureA']?.rate,1.35);
+      assert.equal(savedSpeed['yqnChannelSpeedV1:UCfixtureA']?.rate,1.15);
 
       // 5) Playlist outro skip clicks YouTube's .ytp-next-button immediately and flushes lifetime savings.
       await page.evaluate(async()=>{
@@ -1283,7 +1286,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await popup.waitForFunction(()=>document.querySelector('#savedTotal')?.textContent!=='0s');
       assert.notEqual(await popup.locator('#savedToday').textContent(),'0s');
       assert.notEqual(await popup.locator('#savedWeek').textContent(),'0s');
-      assert.match(await popup.locator('#savedBreakdown').textContent(),/Skips 18s · .*videos?/);
+      assert.match(await popup.locator('#savedBreakdown').textContent(),/Skips 2[34]s · .*videos?/);
       await popup.locator('#resetTimeSaved').click();
       await popup.waitForFunction(()=>document.querySelector('#savedTotal')?.textContent==='0s');
       await popup.close();
@@ -1314,7 +1317,12 @@ test('installed extension: playback, preferences, editing, navigation, failures 
         const v=document.querySelector('video');
         v.currentTime=0;
       });
-      await page.locator('#yqn-speed-btn').click(); // 1x -> 1.25x
+      await page.locator('#yqn-speed-btn').click(); // 1x -> 1.05x
+      await page.waitForFunction(()=>document.querySelector('.ytp-time-display #yqn-time-left')?.textContent==='· 8:40 left');
+      assert.match(await page.locator('#yqn-time-left').getAttribute('title'),/saves 1:20 total vs 1×/);
+      await page.locator('#yqn-speed-btn').click(); // 1.05x -> 1.1x
+      await page.locator('#yqn-speed-btn').click(); // 1.1x -> 1.15x
+      await page.locator('#yqn-speed-btn').click(); // 1.15x -> 1.25x
       await page.waitForFunction(()=>document.querySelector('.ytp-time-display #yqn-time-left')?.textContent==='· 7:17 left');
       assert.match(await page.locator('#yqn-time-left').getAttribute('title'),/finishes ~\d{2}:\d{2}\) · .* of cuts ahead/);
 
@@ -1518,7 +1526,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       const singleRow=await page.evaluate(()=>{const a=document.querySelector('#yqn-quick-bar .yqn-link-strip').getBoundingClientRect();const b=document.querySelector('#yqn-tools-btn').getBoundingClientRect();return Math.abs(a.top-b.top)<4;});
       assert.equal(singleRow,true,'All 19 toolbar controls fit on a single row at 1120px watch width');
 
-      assert.equal(await popup.locator('#extVersion').textContent(),'v1.49.1');
+      assert.equal(await popup.locator('#extVersion').textContent(),'v1.50.0');
       await popup.locator('#checkUpdatesBtn').click();
       await page.waitForTimeout(50);
       await popup.waitForFunction(()=>!document.querySelector('#updateBanner')?.hidden);
@@ -1528,6 +1536,41 @@ test('installed extension: playback, preferences, editing, navigation, failures 
         'https://github.com/rendez2k/yt-quicknav/releases/download/v1.99.0/youtube-quick-nav-v1.99.0.zip'
       );
       await popup.close();
+
+      // v1.50: Persistent global normal playback speed (1.1x) + Auto-Cut fast speed-throughs + normal-pace time-saved accounting.
+      await worker.evaluate(async()=>{
+        await chrome.storage.local.clear();
+        await chrome.storage.sync.set({
+          autoCut:true,cutPreset:'custom',cutMessaging:true,cutBoring:false,
+          normalSpeed:1,speedRate:3,showSpeed:true,showCut:true,showThumbBadges:true,
+          aiHighlights:false,jevCuts:false,thoroughAnalysis:false,minCutMinutes:0,
+        });
+      });
+      await page.goto('https://www.youtube.com/watch?v=videoEEEEEE');
+      await page.waitForFunction(()=>document.querySelector('video')?.duration===600);
+      await page.waitForFunction(()=>document.querySelector('#yqn-cut-btn')?.textContent?.includes('Auto-Cut · 2'));
+      await page.locator('#yqn-cut-btn').click();
+      await page.locator('#yqn-normal-speed').selectOption('1.1');
+      await page.waitForFunction(()=>Math.abs((document.querySelector('video')?.playbackRate||0)-1.1)<0.01);
+      assert.equal(await page.locator('#yqn-speed-btn .yqn-speed-label').textContent(),'1.1×');
+      assert.match(await page.locator('#yqn-cut-panel .yqn-cp-sum').textContent(),/\(incl\. 1\.1× normal\)/);
+      await page.keyboard.press('Escape');
+
+      // Global normalSpeed persists across video navigation and earns real wall-clock pace savings during normal playback.
+      await worker.evaluate(()=>chrome.storage.sync.set({normalSpeed:2}));
+      await page.goto('https://www.youtube.com/watch?v=videoAAAAAA');
+      await page.waitForFunction(()=>document.querySelector('video')?.duration===600 && Math.abs((document.querySelector('video')?.playbackRate||0)-2)<0.01);
+      await page.evaluate(()=>{const v=document.querySelector('video');v.currentTime=200;return v.play();});
+      await page.waitForFunction(()=>/0:0[2-9] saved this viewing/.test(document.querySelector('#yqn-playback-status .yqn-live-detail')?.textContent||''));
+      await page.waitForFunction(()=>/Normal playback · 2×/.test(document.querySelector('#yqn-playback-status .yqn-live-state')?.textContent||''));
+      await page.evaluate(()=>document.querySelector('video').pause());
+      // Pausing flushes viewing savings into yqnLifetimeSavingsV1 immediately so Popup shows Normal speed right away.
+      const pacePopup=await context.newPage();
+      await pacePopup.goto(`chrome-extension://${extensionId}/popup.html`);
+      assert.equal(await pacePopup.locator('#normalSpeed').inputValue(),'2');
+      await pacePopup.waitForFunction(()=>/Normal speed \d+s/.test(document.querySelector('#savedBreakdown')?.textContent||''));
+      await pacePopup.close();
+      await worker.evaluate(()=>chrome.storage.sync.set({normalSpeed:1}));
     });
     assert.deepEqual(errors,[]);
   } finally {

@@ -70,10 +70,12 @@
     aiModel: 'claude-haiku-5-5',
     jevCuts: false,
     typesafeKey: '',
+    normalSpeed: 1,
     speedRate: 3,
     shortcutsEnabled: true,
     debug: false,
   };
+  const NORMAL_SPEED_OPTIONS = [1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.35, 1.5, 1.75, 2];
   function fmtStamp(sec) {
     const s = Math.max(0, Math.round(+sec || 0));
     const h = Math.floor(s / 3600);
@@ -86,11 +88,11 @@
     if (!Number.isFinite(n) || n <= 0) return 0;
     return Math.round(Math.max(0.5, Math.min(4, n)) * 100) / 100;
   }
-  const QUICK_SPEED_STEPS = [1, 1.25, 1.5, 1.75, 2];
+  const QUICK_SPEED_STEPS = [1, 1.05, 1.1, 1.15, 1.25, 1.5, 1.75, 2];
   function cycleQuickSpeed(currentRate) {
     const r = Number.isFinite(+currentRate) && +currentRate > 0 ? +currentRate : 1;
     if (r >= 1.98) return 1;
-    const next = QUICK_SPEED_STEPS.find(step => step > r + 0.02);
+    const next = QUICK_SPEED_STEPS.find(step => step > r + 0.015);
     return next || 1;
   }
   function stepQuickSpeed(currentRate, deltaSteps = 1) {
@@ -98,7 +100,7 @@
     const steps = Number.isFinite(+deltaSteps) && +deltaSteps !== 0
       ? (Math.trunc(+deltaSteps) || Math.sign(+deltaSteps))
       : 0;
-    return Math.max(0.5, Math.min(3, Math.round((r + steps * 0.1) * 100) / 100));
+    return Math.max(0.5, Math.min(3, Math.round((r + steps * 0.05) * 100) / 100));
   }
   function shouldAutoAdvancePlaylist({ autoAdvancePlaylist = true, listId = '', playing = false, duration = 0, seg = null, alreadyAdvanced = false } = {}) {
     if (autoAdvancePlaylist === false || alreadyAdvanced || !playing) return false;
@@ -108,9 +110,10 @@
     if (!seg || seg.action !== 'skip' || !Number.isFinite(+seg.start) || !Number.isFinite(+seg.end)) return false;
     return +seg.end - +seg.start >= 2 && +seg.end >= dur - 3;
   }
-  function computeThumbnailBadge({ durationSec = 0, segments = [], poiHighlights = [], speedRate = 3, prepared = false } = {}) {
+  function computeThumbnailBadge({ durationSec = 0, segments = [], poiHighlights = [], speedRate = 3, baseRate = 1, prepared = false } = {}) {
     const dur = Number.isFinite(+durationSec) && +durationSec > 0 ? +durationSec : 0;
-    const rate = Math.max(1.25, Math.min(4, +speedRate || 3));
+    const normRate = Math.max(0.5, Math.min(4, Number.isFinite(+baseRate) && +baseRate > 0 ? +baseRate : 1));
+    const rate = Math.max(normRate, Math.max(1.25, Math.min(4, +speedRate || 3)));
     const clamped = (Array.isArray(segments) ? segments : [])
       .filter(s => s && (s.action === 'skip' || s.action === 'speed') && Number.isFinite(+s.start) && Number.isFinite(+s.end) && +s.end > +s.start)
       .map(s => ({
@@ -120,15 +123,21 @@
       }))
       .filter(s => s.end > s.start);
     let saved = 0;
+    let cutSpan = 0;
     if (clamped.length) {
       const edges = [...new Set(clamped.flatMap(s => [s.start, s.end]))].sort((a, b) => a - b);
       for (let i = 0; i < edges.length - 1; i++) {
         const a = edges[i], b = edges[i + 1];
         const matching = clamped.filter(s => s.start <= a && s.end >= b);
         if (!matching.length) continue;
+        cutSpan += (b - a);
         if (matching.some(s => s.action === 'skip')) saved += (b - a);
         else saved += (b - a) * (1 - 1 / rate);
       }
+    }
+    if (dur > 0 && normRate > 1.005 && (clamped.length > 0 || prepared)) {
+      const normalSpan = Math.max(0, dur - cutSpan);
+      saved += normalSpan * (1 - 1 / normRate);
     }
     const savedSec = Math.max(0, Math.round(saved));
     const effectiveSec = dur > 0 ? Math.max(1, Math.round(dur - saved)) : 0;
@@ -397,12 +406,12 @@
     if (shortcutsEnabled !== false) msg += ' · Shift+Z undo';
     return msg;
   }
-  const SAVINGS_BUCKETS = ['skip', 'speed', 'silence', 'reel'];
+  const SAVINGS_BUCKETS = ['skip', 'speed', 'pace', 'silence', 'reel'];
   function localDayKey(date = new Date()) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
   function cleanSavingsCounts(raw) {
-    const out = { skip: 0, speed: 0, silence: 0, reel: 0 };
+    const out = { skip: 0, speed: 0, pace: 0, silence: 0, reel: 0 };
     if (!raw || typeof raw !== 'object') return out;
     for (const k of SAVINGS_BUCKETS) {
       const v = Number(raw[k]);
@@ -420,7 +429,7 @@
       }
     }
     const validDay = /^\d{4}-\d{2}-\d{2}$/.test(String(dayStr || '')) ? String(dayStr) : localDayKey();
-    const curDay = byDay[validDay] ? { ...byDay[validDay] } : { skip: 0, speed: 0, silence: 0, reel: 0 };
+    const curDay = byDay[validDay] ? { ...byDay[validDay] } : { skip: 0, speed: 0, pace: 0, silence: 0, reel: 0 };
     let positiveDelta = 0;
     if (delta && typeof delta === 'object') {
       for (const k of SAVINGS_BUCKETS) {
@@ -473,6 +482,7 @@
       breakdown: {
         skip: Math.round(clean.total.skip),
         speed: Math.round(clean.total.speed),
+        pace: Math.round(clean.total.pace),
         silence: Math.round(clean.total.silence),
         reel: Math.round(clean.total.reel),
       },
@@ -482,29 +492,48 @@
     constructor() {
       this.total = 0;
       this.previous = null;
-      this.breakdown = { skip: 0, speed: 0, silence: 0, reel: 0 };
-      this.pending = { skip: 0, speed: 0, silence: 0, reel: 0 };
+      this.breakdown = { skip: 0, speed: 0, pace: 0, silence: 0, reel: 0 };
+      this.pending = { skip: 0, speed: 0, pace: 0, silence: 0, reel: 0 };
       this.lastSkipBucket = 'skip';
     }
     resetSample() { this.previous = null; }
     sample({ time, now, paused, seeking, rate, baseRate, sped, silent = false, element }) {
       const p = this.previous;
-      if (p && p.element === element && p.sped && !p.paused && !paused && !seeking && !p.seeking) {
+      if (p && p.element === element && !p.paused && !paused && !seeking && !p.seeking) {
         const elapsed = (now - p.now) / 1000, moved = time - p.time;
-        if (elapsed > 0 && elapsed <= 2 && moved > 0 && moved <= elapsed * p.rate * 1.3 + 0.05) {
-          const gain = Math.max(0, moved / p.baseRate - moved / p.rate);
-          if (gain > 0) {
-            const bucket = p.silent ? 'silence' : 'speed';
-            this.total += gain;
-            this.breakdown[bucket] += gain;
-            this.pending[bucket] += gain;
+        if (elapsed > 0 && elapsed <= 2 && moved > 0 && moved <= elapsed * Math.max(1, p.rate) * 1.3 + 0.05) {
+          if (p.sped) {
+            const effBase = Math.max(0.1, Number(p.baseRate) || 1);
+            const speedBase = Math.max(1, effBase);
+            const cutGain = Math.max(0, moved / speedBase - moved / p.rate);
+            const paceGain = effBase > 1.002 ? Math.max(0, moved - moved / effBase) : 0;
+            if (cutGain > 0) {
+              const bucket = p.silent ? 'silence' : 'speed';
+              this.total += cutGain;
+              this.breakdown[bucket] += cutGain;
+              this.pending[bucket] += cutGain;
+            }
+            if (paceGain > 0) {
+              this.total += paceGain;
+              this.breakdown.pace += paceGain;
+              this.pending.pace += paceGain;
+            }
+          } else if (p.rate > 1.002) {
+            const paceGain = Math.max(0, moved - moved / p.rate);
+            if (paceGain > 0) {
+              this.total += paceGain;
+              this.breakdown.pace += paceGain;
+              this.pending.pace += paceGain;
+            }
           }
         }
       }
-      this.previous = { time, now, paused, seeking, rate, baseRate, sped, silent: !!silent, element };
+      this.previous = { time, now, paused, seeking, rate, baseRate, sped: !!sped, silent: !!silent, element };
     }
     skip(seconds, baseRate, playing, kind = 'skip') {
-      const credit = playing ? Math.max(0, seconds) / Math.max(0.1, baseRate) : 0;
+      const effBase = Math.max(0.1, Number(baseRate) || 1);
+      // A skipped stretch takes 0s wall-clock, saving the full 1× duration (or seconds/effBase when playing slower than 1×).
+      const credit = playing ? Math.max(0, seconds) / Math.min(1, effBase) : 0;
       if (credit > 0) {
         const bucket = kind === 'reel' ? 'reel' : 'skip';
         this.lastSkipBucket = bucket;
@@ -530,7 +559,7 @@
       const absSum = SAVINGS_BUCKETS.reduce((s, k) => s + Math.abs(this.pending[k] || 0), 0);
       if (absSum < minAbs) return null;
       const out = { ...this.pending };
-      this.pending = { skip: 0, speed: 0, silence: 0, reel: 0 };
+      this.pending = { skip: 0, speed: 0, pace: 0, silence: 0, reel: 0 };
       return out;
     }
   }
@@ -1683,8 +1712,12 @@
     const mm = String(finishDate.getMinutes()).padStart(2, '0');
     const savedVsRaw = Math.max(0, Math.round(res.rawRemainingSec - res.realRemainingSec));
     const parts = [`Real watch time left: ${fmtStamp(roundedLeft)} (finishes ~${hh}:${mm})`];
-    if (res.cutsAheadSec >= 1) parts.push(`${fmtStamp(Math.round(res.cutsAheadSec))} of cuts ahead`);
-    else if (savedVsRaw >= 1) parts.push(`saves ${fmtStamp(savedVsRaw)} vs 1×`);
+    if (res.cutsAheadSec >= 1) {
+      parts.push(`${fmtStamp(Math.round(res.cutsAheadSec))} of cuts ahead`);
+      if (savedVsRaw > Math.round(res.cutsAheadSec) + 1) parts.push(`saves ${fmtStamp(savedVsRaw)} total vs 1×`);
+    } else if (savedVsRaw >= 1) {
+      parts.push(`saves ${fmtStamp(savedVsRaw)} vs 1×`);
+    }
     return { ...res, label, finishClock: `${hh}:${mm}`, title: parts.join(' · ') };
   }
 
@@ -2176,5 +2209,5 @@
     }));
   }
 
-  globalThis.YqnControls={defaults,sponsorPattern,presets,presetPatch,preferenceKeys,presetKeys,fmtStamp,normalizeBaseSpeed,cycleQuickSpeed,stepQuickSpeed,shouldAutoAdvancePlaylist,computeThumbnailBadge,computeRemainingWatchTime,formatRemainingClock,advanceAbLoop,parseShortsPath,buildFrameFilename,minHighlightCoverageRatio,speedOutsideHighlights,cutsFromHeatmap,localDayKey,recordLifetimeSavings,summarizeLifetimeSavings,cleanEdits,editRange,applyEdits,coalesceMicroGaps,annotateSpeechDensity,resolveSpeedRate,effectiveSpeedEnd,nextBoundaryDelayMs,isTimeBuffered,shouldBurstShortSkip,formatSkipToast,tldrReelBudget,buildTldrDigest,formatTldrMarkdown,SavingsTracker,SilenceDetector};
+  globalThis.YqnControls={defaults,NORMAL_SPEED_OPTIONS,sponsorPattern,presets,presetPatch,preferenceKeys,presetKeys,fmtStamp,normalizeBaseSpeed,cycleQuickSpeed,stepQuickSpeed,shouldAutoAdvancePlaylist,computeThumbnailBadge,computeRemainingWatchTime,formatRemainingClock,advanceAbLoop,parseShortsPath,buildFrameFilename,minHighlightCoverageRatio,speedOutsideHighlights,cutsFromHeatmap,localDayKey,recordLifetimeSavings,summarizeLifetimeSavings,cleanEdits,editRange,applyEdits,coalesceMicroGaps,annotateSpeechDensity,resolveSpeedRate,effectiveSpeedEnd,nextBoundaryDelayMs,isTimeBuffered,shouldBurstShortSkip,formatSkipToast,tldrReelBudget,buildTldrDigest,formatTldrMarkdown,SavingsTracker,SilenceDetector};
 })();

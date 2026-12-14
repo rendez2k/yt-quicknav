@@ -45,6 +45,8 @@
   let outroAdvancedFor = null;
   let abLoop = null;
   let shortsRedirectedId = null;
+  let manualVideoSpeed = 0;
+  let manualVideoSpeedFor = null;
   let savingsQueue = Promise.resolve();
   let savingsFlushTimer = null;
   const poiCache = new Map();
@@ -227,23 +229,49 @@
     finally { if (preferencesTask === task) preferencesTask = null; }
   }
 
+  function configuredDefaultNormalSpeed() {
+    const n = YqnControls.normalizeBaseSpeed(settings.normalSpeed ?? defaultSettings.normalSpeed);
+    return n > 0 ? n : 1;
+  }
+
   function applyChannelBaseSpeed(v = getVideoEl(), onLoad = false) {
     if (globalThis.YqnPreparation?.role && !globalThis.YqnPreparation.viewing) return;
     if (!v || isAdPlaying()) return;
-    const rate = YqnControls.normalizeBaseSpeed(currentChannelSpeed);
+    const vid = getVideoId();
+    if (manualVideoSpeedFor === vid && manualVideoSpeed > 0) {
+      updateSpeedButton(v);
+      return;
+    }
+    const chanRate = YqnControls.normalizeBaseSpeed(currentChannelSpeed);
+    const globalRate = cutIgnored && cutIgnoredWhy === "music" ? 1 : configuredDefaultNormalSpeed();
+    const rate = chanRate > 0 ? chanRate : Math.abs(globalRate - 1) >= 0.005 ? globalRate : 0;
     if (rate > 0) {
-      if (onLoad && channelSpeedAppliedFor === getVideoId() && v.__yqnChannelRate === rate) return;
-      channelSpeedAppliedFor = getVideoId();
+      if (
+        onLoad &&
+        channelSpeedAppliedFor === vid &&
+        v.__yqnChannelRate === rate &&
+        Math.abs((v.__yqnSped ? v.__yqnBaseRate || rate : v.playbackRate) - rate) < 0.01
+      ) {
+        updateSpeedButton(v);
+        return;
+      }
+      channelSpeedAppliedFor = vid;
       v.__yqnChannelRate = rate;
       if (v.__yqnSped) {
         v.__yqnBaseRate = rate;
         v.__yqnSteadyRate = rate;
-        const activeSeg = cutPlan?.videoId === getVideoId()
-          ? cutPlan.segments.find((s) => s.action === "speed" && v.currentTime >= s.start && v.currentTime < YqnControls.effectiveSpeedEnd(s, cutPlan.segments))
-          : null;
-        const target = YqnControls.resolveSpeedRate(activeSeg, rate, settings.speedRate);
-        v.__yqnTargetRate = target;
-        if (v.playbackRate !== target) v.playbackRate = target;
+        if (v.__yqnSilentSped) {
+          const target = Math.max(rate, Math.max(1.25, Math.min(4, +settings.speedRate || 3)));
+          v.__yqnTargetRate = target;
+          if (v.playbackRate !== target) v.playbackRate = target;
+        } else {
+          const activeSeg = cutPlan?.videoId === vid
+            ? cutPlan.segments.find((s) => s.action === "speed" && v.currentTime >= s.start && v.currentTime < YqnControls.effectiveSpeedEnd(s, cutPlan.segments))
+            : null;
+          const target = YqnControls.resolveSpeedRate(activeSeg, rate, settings.speedRate);
+          v.__yqnTargetRate = target;
+          if (v.playbackRate !== target) v.playbackRate = target;
+        }
       } else {
         v.__yqnSteadyRate = rate;
         if (v.playbackRate !== rate) v.playbackRate = rate;
@@ -262,17 +290,27 @@
   }
 
   function getEffectiveNormalRate(v = getVideoEl()) {
-    if (!v) return currentChannelSpeed > 0 ? currentChannelSpeed : 1;
+    if (!v) {
+      const vid = getVideoId();
+      if (manualVideoSpeedFor === vid && manualVideoSpeed > 0) return manualVideoSpeed;
+      if (currentChannelSpeed > 0) return currentChannelSpeed;
+      return cutIgnored && cutIgnoredWhy === "music" ? 1 : configuredDefaultNormalSpeed();
+    }
     const raw = v.__yqnSped
       ? v.__yqnBaseRate || v.__yqnSteadyRate || 1
       : resolveSteadyBaseRate(v);
     return Math.round(Math.max(0.25, Math.min(4, Number(raw) || 1)) * 100) / 100;
   }
 
-  function setManualBaseSpeed(nextRate) {
+  function setManualBaseSpeed(nextRate, isManualOverride = false) {
     const rate = Math.round(Math.max(0.25, Math.min(4, Number(nextRate) || 1)) * 100) / 100;
+    if (isManualOverride) {
+      manualVideoSpeedFor = getVideoId();
+      manualVideoSpeed = rate;
+    }
     const v = getVideoEl();
     if (!v || isAdPlaying()) return rate;
+    if (isManualOverride) v.__yqnManualRate = rate;
     if (v.__yqnSped) {
       v.__yqnBaseRate = rate;
       v.__yqnSteadyRate = rate;
@@ -301,7 +339,9 @@
     const btn = document.getElementById("yqn-speed-btn");
     if (!btn) return;
     const rate = getEffectiveNormalRate(v);
+    const defRate = configuredDefaultNormalSpeed();
     const pinned = currentChannelSpeed > 0 && Math.abs(currentChannelSpeed - rate) < 0.01;
+    const isGlobal = !pinned && Math.abs(defRate - 1) >= 0.01 && Math.abs(defRate - rate) < 0.01;
     const active = Math.abs(rate - 1) >= 0.01 || pinned;
     btn.classList.toggle("yqn-state-on", active);
     btn.classList.remove("yqn-state-off");
@@ -310,8 +350,8 @@
     const formatted = `${Number(rate.toFixed(2))}×`;
     if (label) label.textContent = pinned ? `${formatted} ★` : formatted;
     btn.title =
-      `Normal speed: ${formatted}${pinned ? ` (pinned for ${currentChannel?.name || "this channel"})` : ""}\n` +
-      "Click: cycle 1×–2× · Scroll wheel: ±0.1× · Shift+click: pin for this channel";
+      `Normal speed: ${formatted}${pinned ? ` (pinned for ${currentChannel?.name || "this channel"})` : isGlobal ? " (default across all videos)" : ""}\n` +
+      "Click: 1× → 1.05× → 1.1× → 1.15× → 1.25×… · Wheel: ±0.05× · Shift+click: pin for channel · Alt+click: set as default";
   }
 
   async function writeChannelSpeed(rawRate) {
@@ -319,6 +359,8 @@
     if (!channel) return;
     const rate = YqnControls.normalizeBaseSpeed(rawRate);
     currentChannelSpeed = rate;
+    manualVideoSpeed = 0;
+    manualVideoSpeedFor = null;
     applyChannelBaseSpeed(getVideoEl(), false);
     renderCutPanelIfOpen();
     updatePlaybackStatus();
@@ -371,6 +413,11 @@
     const analysisKeys = ["cutMessaging", "cutBoring", "autoCutPlus", "aiHighlights", "anthropicKey", "aiModel", "jevCuts", "typesafeKey", "thoroughAnalysis"];
     const analysisChanged = analysisKeys.some(k => previous[k] !== settings[k]);
     const restart = analysisChanged || ["autoCut", "autoIgnoreMusic", "minCutMinutes"].some(k => previous[k] !== settings[k]);
+    if (previous.normalSpeed !== settings.normalSpeed) {
+      manualVideoSpeed = 0;
+      manualVideoSpeedFor = null;
+      applyChannelBaseSpeed(getVideoEl(), false);
+    }
     if (previous.cutSilence !== settings.cutSilence || previous.autoCut !== settings.autoCut) {
       silenceDetector.reset();
       applyAudioChain();
@@ -716,7 +763,13 @@
       preferencesFor !== getVideoId() ? "Loading saved preferences…" :
       cutPlanningFor ? "Analysing sections…" : planWarnings(lastPlanInfo) ? "Analysis incomplete · open Auto-Cut" : v?.paused ? "Paused" :
       settings.cutPreset === "tldr" ? "TL;DR preset · highlights only" :
-      currentChannelSpeed > 0 ? `Normal playback · ${currentChannelSpeed}× channel` : "Normal playback";
+      (() => {
+        const effNorm = getEffectiveNormalRate(v);
+        if (currentChannelSpeed > 0 && Math.abs(effNorm - currentChannelSpeed) < 0.01) {
+          return `Normal playback · ${Number(currentChannelSpeed.toFixed(2))}× channel`;
+        }
+        return Math.abs(effNorm - 1) >= 0.01 ? `Normal playback · ${Number(effNorm.toFixed(2))}×` : "Normal playback";
+      })();
     if (!reelActive && channelRule?.preferences?.autoCut === false) text = "Auto-Cut off for this channel";
     const status = strip.querySelector(".yqn-live-state");
     if (status.textContent !== text) status.textContent = text;
@@ -782,6 +835,35 @@
       channel.append(remember,off);
     }
     box.append(label,select,hint,channel);
+    const normSpeedLabel = document.createElement("label");
+    normSpeedLabel.textContent = "Normal playback speed (all videos)";
+    normSpeedLabel.htmlFor = "yqn-normal-speed";
+    const normSpeedSelect = document.createElement("select");
+    normSpeedSelect.id = "yqn-normal-speed";
+    normSpeedSelect.dataset.focusKey = "normal-speed";
+    const curGlobalSpeed = configuredDefaultNormalSpeed();
+    for (const val of YqnControls.NORMAL_SPEED_OPTIONS) {
+      const opt = document.createElement("option");
+      opt.value = String(val);
+      opt.textContent = val === 1 ? "1× (standard)" : `${val}×`;
+      normSpeedSelect.appendChild(opt);
+    }
+    if (![...normSpeedSelect.options].some((o) => o.value === String(curGlobalSpeed))) {
+      const customGlobal = document.createElement("option");
+      customGlobal.value = String(curGlobalSpeed);
+      customGlobal.textContent = `${curGlobalSpeed}×`;
+      normSpeedSelect.appendChild(customGlobal);
+    }
+    normSpeedSelect.value = String(curGlobalSpeed);
+    normSpeedSelect.addEventListener("change", () => {
+      const nextRate = YqnControls.normalizeBaseSpeed(Number(normSpeedSelect.value)) || 1;
+      manualVideoSpeed = 0;
+      manualVideoSpeedFor = null;
+      defaultSettings.normalSpeed = nextRate;
+      applyEffectiveSettings(effectiveSettings());
+      try { void chrome.storage.sync.set({ normalSpeed: nextRate }); } catch {}
+    });
+    box.append(normSpeedLabel, normSpeedSelect);
     if (currentChannel) {
       const speedLabel = document.createElement("label");
       speedLabel.textContent = "Channel normal speed";
@@ -789,12 +871,18 @@
       const speedSelect = document.createElement("select");
       speedSelect.id = "yqn-channel-speed";
       speedSelect.dataset.focusKey = "channel-speed";
+      const defaultChannelLabel = Math.abs(curGlobalSpeed - 1) >= 0.01 ? `Default (${curGlobalSpeed}×)` : "Default";
       for (const [val, text] of [
-        ["0", "Default"],
+        ["0", defaultChannelLabel],
         ["0.75", "0.75×"],
+        ["0.9", "0.9×"],
         ["1", "1×"],
+        ["1.05", "1.05×"],
+        ["1.1", "1.1×"],
         ["1.15", "1.15×"],
+        ["1.2", "1.2×"],
         ["1.25", "1.25×"],
+        ["1.35", "1.35×"],
         ["1.5", "1.5×"],
         ["1.75", "1.75×"],
         ["2", "2×"],
@@ -1067,10 +1155,26 @@
       btn.id = "yqn-speed-btn";
       btn.className = "yqn-pill yqn-pill-action";
       btn.type = "button";
-      btn.title = "Normal speed — click to cycle, scroll wheel ±0.1×, Shift+click to pin for channel";
+      btn.title = "Normal speed — click to cycle (1×, 1.05×, 1.1×, 1.15×, 1.25×…), wheel ±0.05×, Shift+click pin channel, Alt+click set default";
       btn.innerHTML = `<span class="yqn-ico">⏩</span><span class="yqn-speed-label">1×</span>`;
       btn.addEventListener("click", (e) => {
         e.preventDefault();
+        if (e.altKey) {
+          const cur = getEffectiveNormalRate();
+          const curDef = configuredDefaultNormalSpeed();
+          const nextGlobal = Math.abs(curDef - cur) < 0.01 && Math.abs(cur - 1) >= 0.01 ? 1 : cur;
+          manualVideoSpeed = 0;
+          manualVideoSpeedFor = null;
+          defaultSettings.normalSpeed = nextGlobal;
+          applyEffectiveSettings(effectiveSettings());
+          try { void chrome.storage.sync.set({ normalSpeed: nextGlobal }); } catch {}
+          toast(
+            nextGlobal === 1
+              ? "Reset default normal speed to 1×"
+              : `⚡ Default normal speed set to ${Number(nextGlobal.toFixed(2))}× (all videos)`
+          );
+          return;
+        }
         if (e.shiftKey) {
           if (!currentChannel) {
             toast("Channel details are still loading — try Shift+click again in a moment");
@@ -1079,7 +1183,7 @@
           const cur = getEffectiveNormalRate();
           const nextPin = currentChannelSpeed > 0 && Math.abs(currentChannelSpeed - cur) < 0.01 ? 0 : cur;
           void writeChannelSpeed(nextPin);
-          if (nextPin === 0) setManualBaseSpeed(1);
+          if (nextPin === 0) applyChannelBaseSpeed(getVideoEl(), false);
           toast(
             nextPin > 0
               ? `★ Pinned ${Number(nextPin.toFixed(2))}× for ${currentChannel.name}`
@@ -1088,7 +1192,7 @@
           return;
         }
         const next = YqnControls.cycleQuickSpeed(getEffectiveNormalRate());
-        setManualBaseSpeed(next);
+        setManualBaseSpeed(next, true);
         toast(`Normal speed: ${Number(next.toFixed(2))}×`);
       });
       btn.addEventListener(
@@ -1098,7 +1202,7 @@
           e.stopPropagation();
           if (!e.deltaY) return;
           const next = YqnControls.stepQuickSpeed(getEffectiveNormalRate(), e.deltaY < 0 ? 1 : -1);
-          setManualBaseSpeed(next);
+          setManualBaseSpeed(next, true);
           toast(`Normal speed: ${Number(next.toFixed(2))}×`, 1100);
         },
         { passive: false }
@@ -2175,12 +2279,19 @@
 
   // Estimated wall-clock time saved by a plan: skipped segments are removed
   // entirely; sped-up segments save the fraction (1 − 1/rate) of their length.
-  function cutTimeSaved(segments) {
+  function cutTimeSaved(segments, totalDuration = 0, baseRate = 1) {
+    const normRate = Math.max(0.25, Math.min(4, Number(baseRate) || 1));
     let saved = 0;
+    let cutDur = 0;
     for (const s of segments) {
       const dur = Math.max(0, s.end - s.start);
-      const rate = YqnControls.resolveSpeedRate(s, 1, settings.speedRate);
+      cutDur += dur;
+      const rate = YqnControls.resolveSpeedRate(s, normRate, settings.speedRate);
       saved += s.action === "skip" ? dur : dur * (1 - 1 / rate);
+    }
+    if (totalDuration > 0 && normRate > 1.005) {
+      const normalSpan = Math.max(0, totalDuration - cutDur);
+      saved += normalSpan * (1 - 1 / normRate);
     }
     return saved;
   }
@@ -2283,12 +2394,13 @@
       }
       const skips = (cutPlan.proposed || cutPlan.segments).filter((s) => s.action === "skip").length;
       const speeds = (cutPlan.proposed || cutPlan.segments).length - skips;
-      const saved = cutTimeSaved((cutPlan.proposed || cutPlan.segments));
+      const effNormRate = getEffectiveNormalRate();
+      const saved = cutTimeSaved((cutPlan.proposed || cutPlan.segments), getMainVideoDuration(), effNormRate);
       const sum = document.createElement("div");
       sum.className = "yqn-cp-sum";
       sum.textContent =
         `${(cutPlan.proposed || cutPlan.segments).length} ${cutPlan.awaitingReview ? "proposed cuts" : "cuts"} · ${skips} skip · ${speeds} speed` +
-        (saved >= 1 ? ` · ~${fmtTime(saved)} potential saving` : "") +
+        (saved >= 1 ? ` · ~${fmtTime(saved)} potential saving${effNormRate > 1.005 ? ` (incl. ${Number(effNormRate.toFixed(2))}× normal)` : ""}` : "") +
         (cutPlan.aiModel ? ` · ${shortModelName(cutPlan.aiModel)}` : "") +
         (cutPlan.jevCount && !/^jev/i.test(cutPlan.aiModel || "") ? " + Jev" : "");
       body.appendChild(sum);
@@ -3358,7 +3470,10 @@
       cutIgnored = ignored;
       cutIgnoredWhy = why;
       cutIgnoredAuto = !!why;
-      if (ignored) return;
+      if (ignored) {
+        if (why === "music") applyChannelBaseSpeed(getVideoEl(), false);
+        return;
+      }
       attachCutController();
       if (force) {
         sbPrefetchCache.delete(videoId);
@@ -4585,11 +4700,13 @@
   function paintThumbBadge(card, thumbHost, vid, raw) {
     if (!thumbHost || !thumbHost.isConnected || settings.showThumbBadges === false) return;
     const durationSec = parseThumbDuration(card) || parseThumbDuration(thumbHost);
+    const normSpeed = configuredDefaultNormalSpeed();
     const badgeInfo = YqnControls.computeThumbnailBadge({
       durationSec,
       segments: raw.segments,
       poiHighlights: raw.poiHighlights,
       speedRate: settings.speedRate,
+      baseRate: normSpeed,
       prepared: raw.prepared,
     });
     if (!badgeInfo.label) return;
@@ -4607,7 +4724,7 @@
     badge.dataset.vid = vid;
     badge.dataset.prepared = raw.prepared ? "1" : "0";
     badge.dataset.hasDur = durationSec > 0 ? "1" : "0";
-    badge.dataset.rate = String(settings.speedRate || 3);
+    badge.dataset.rate = `${settings.speedRate || 3}:${normSpeed}`;
     badge.textContent = badgeInfo.label;
     badge.title = badgeInfo.title;
   }
@@ -4673,7 +4790,7 @@
     const cache = await ensureCachedThumbPlans();
     if (!cache || !alive() || settings.showThumbBadges === false || isHiddenPrepTab()) return;
     const now = Date.now();
-    const rateTag = String(settings.speedRate || 3);
+    const rateTag = `${settings.speedRate || 3}:${configuredDefaultNormalSpeed()}`;
     const seenHosts = new Set();
     for (const anchor of anchors) {
       const target = extractThumbTarget(anchor);
@@ -5641,7 +5758,7 @@
   let spaceHoldSince = 0;
   let pointerHoldSince = 0;
   let holdBoostOverride = null;
-  const CUT_EVENTS = ["timeupdate", "seeking", "play", "pause", "loadedmetadata", "durationchange", "ratechange"];
+  const CUT_EVENTS = ["timeupdate", "seeking", "play", "pause", "ended", "loadedmetadata", "durationchange", "ratechange"];
 
   function clearBoundaryTimer() {
     if (cutBoundaryTimer) {
@@ -5753,7 +5870,7 @@
       if (v) {
         v.__yqnSteadyRate = v.playbackRate || 1;
         CUT_EVENTS.forEach(name => v.addEventListener(name, onCutTick));
-        if (currentChannelSpeed > 0 && preferencesFor === getVideoId()) applyChannelBaseSpeed(v, true);
+        if (preferencesFor === getVideoId()) applyChannelBaseSpeed(v, true);
       }
     }
     const bgPrepare = !!(globalThis.YqnPreparation?.role && !globalThis.YqnPreparation.viewing);
@@ -5763,7 +5880,7 @@
       cutControllerIntervalMs = wantMs;
       cutControllerTimer = setInterval(() => {
         if (!alive()) { clearBoundaryTimer(); restorePlaybackRate(controlledVideo); return; }
-        if (isWatchPage() && (settings.autoCut || tldrReel || toolsPreview || abLoop || settings.showRealRemaining !== false)) attachCutController();
+        if (isWatchPage() && (settings.autoCut || tldrReel || toolsPreview || abLoop || settings.showRealRemaining !== false || configuredDefaultNormalSpeed() > 1.005 || currentChannelSpeed > 0 || manualVideoSpeed > 0)) attachCutController();
         else { clearBoundaryTimer(); restorePlaybackRate(controlledVideo); updatePlaybackStatus(); }
       }, wantMs);
     }
@@ -5916,7 +6033,7 @@
     }
     const hasPlan = !!(cutPlan && cutPlan.videoId === getVideoId());
     const silenceReady = !!(settings.cutSilence && preferencesFor === getVideoId() && !settings.reviewBeforeApply);
-    if (!v || v !== getVideoEl() || !alive() || !isWatchPage() || !settings.autoCut || cutIgnored || (!hasPlan && !silenceReady)) {
+    if (!v || v !== getVideoEl() || !alive() || !isWatchPage()) {
       clearBoundaryTimer();
       silenceDetector.reset();
       restorePlaybackRate(v);
@@ -5924,14 +6041,30 @@
       updatePlaybackStatus(v);
       return;
     }
+    const autoCutActive = !!(settings.autoCut && !cutIgnored && (hasPlan || silenceReady));
+    if (!autoCutActive) {
+      clearBoundaryTimer();
+      silenceDetector.reset();
+      restorePlaybackRate(v);
+    }
     viewingSavings.sample({time:v.currentTime, now:performance.now(), paused:v.paused,
       seeking:v.seeking || e.type === "seeking", rate:v.playbackRate,
       baseRate:v.__yqnBaseRate || v.playbackRate, sped:!!v.__yqnSped, silent:!!v.__yqnSilentSped, element:v});
-    if ((viewingSavings.pending?.speed || 0) + (viewingSavings.pending?.silence || 0) >= 1.5) {
-      scheduleSavingsFlush(2000);
+    if (e.type === "pause" || e.type === "ended") {
+      if (savingsFlushTimer) {
+        clearTimeout(savingsFlushTimer);
+        savingsFlushTimer = null;
+      }
+      void flushLifetimeSavings(currentPageVideo || getVideoId(), viewingSavings, 0.05);
+    } else if ((viewingSavings.pending?.speed || 0) + (viewingSavings.pending?.pace || 0) + (viewingSavings.pending?.silence || 0) >= 0.8) {
+      scheduleSavingsFlush(1200);
     }
     if (!v.__yqnSped && !isYoutubeHoldBoostActive() && e.type !== "seeking") {
       v.__yqnSteadyRate = v.playbackRate;
+    }
+    if (!autoCutActive) {
+      updatePlaybackStatus(v);
+      return;
     }
     if (e.type === "ratechange" && v.__yqnSped && v.playbackRate !== v.__yqnTargetRate && !isYoutubeHoldBoostActive()) {
       v.__yqnBaseRate = v.playbackRate;
@@ -6217,14 +6350,18 @@
     }
     void flushLifetimeSavings(prevVideoId, viewingSavings, 0.05);
     const v = getVideoEl();
+    const nextDefaultRate = YqnControls.normalizeBaseSpeed(defaultSettings.normalSpeed) || 1;
     if (v) {
-      if (v.__yqnChannelRate > 0) {
-        const prev = v.__yqnChannelRate;
-        v.__yqnChannelRate = 0;
-        if (!v.__yqnSped && Math.abs(v.playbackRate - prev) < 0.01) v.playbackRate = 1;
+      const prevApplied = v.__yqnChannelRate || v.__yqnManualRate || 0;
+      v.__yqnChannelRate = 0;
+      v.__yqnManualRate = 0;
+      if (!v.__yqnSped && prevApplied > 0 && Math.abs(v.playbackRate - prevApplied) < 0.01) {
+        v.playbackRate = nextDefaultRate;
       }
-      v.__yqnSteadyRate = v.playbackRate || 1;
+      v.__yqnSteadyRate = v.playbackRate || nextDefaultRate;
     }
+    manualVideoSpeed = 0;
+    manualVideoSpeedFor = null;
     nativeTopics=null;
     wasAdPlaying=false;
     closeVideoTools?.();closeVideoTools=null;toolsPreview=null;transcriptForTools=null;reviewApproval=null;
@@ -6285,7 +6422,10 @@
       return;
     }
     if (!isWatchPage() || pageVideo !== getVideoId()) return;
-    if (settings.showRealRemaining !== false && (!globalThis.YqnPreparation?.role || globalThis.YqnPreparation.viewing)) {
+    if (
+      (settings.showRealRemaining !== false || configuredDefaultNormalSpeed() > 1.005 || currentChannelSpeed > 0) &&
+      (!globalThis.YqnPreparation?.role || globalThis.YqnPreparation.viewing)
+    ) {
       attachCutController();
     }
     updatePlaybackStatus();
@@ -6380,10 +6520,15 @@
         injectBar();
         updatePlaybackStatus();
       }
-      if ("showThumbBadges" in changes || "speedRate" in changes || "cutMessaging" in changes) {
+      if ("showThumbBadges" in changes || "speedRate" in changes || "normalSpeed" in changes || "cutMessaging" in changes) {
         if (settings.showThumbBadges === false) {
           document.querySelectorAll?.(".yqn-thumb-badge").forEach((el) => el.remove());
         } else {
+          if ("speedRate" in changes || "normalSpeed" in changes) {
+            for (const [vid, mem] of thumbBadgeCache.entries()) {
+              paintAllMatchingThumbs(vid, mem.data);
+            }
+          }
           scheduleCachedThumbPaint(40);
         }
       }
@@ -6527,6 +6672,9 @@
     if (document.visibilityState === "hidden") {
       void flushLifetimeSavings();
     }
+  });
+  window.addEventListener("pagehide", () => {
+    void flushLifetimeSavings();
   });
 
   // SPA navigation hooks.

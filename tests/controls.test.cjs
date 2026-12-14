@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 require('../cut-controls.js');
 const {
-  presetPatch, applyEdits, editRange, normalizeBaseSpeed,
+  NORMAL_SPEED_OPTIONS, presetPatch, applyEdits, editRange, normalizeBaseSpeed,
   cycleQuickSpeed, stepQuickSpeed, shouldAutoAdvancePlaylist, computeThumbnailBadge,
   computeRemainingWatchTime, formatRemainingClock, advanceAbLoop, parseShortsPath, buildFrameFilename,
   recordLifetimeSavings, summarizeLifetimeSavings,
@@ -54,20 +54,23 @@ test('saved edits stay visible if a later source omits that section',()=>{
 test('invalid persisted data cannot produce a cut',()=>{
   assert.deepEqual(applyEdits([], [{start:-1,end:5,action:'skip'}, {start:1,end:9,action:'unknown'}],{}),[]);
 });
-test('savings count real speed progress, but not pauses, seeks or stalls',()=>{
+test('savings count real speed and normal-pace progress vs 1x, but not pauses, seeks or stalls',()=>{
   const tracker=new SavingsTracker(); const element={};
   const sample=(time,now,extra={})=>tracker.sample({time,now,paused:false,seeking:false,rate:3,baseRate:1.5,sped:true,element,...extra});
   sample(0,0);sample(3,1000);
-  assert.equal(tracker.total,1);
+  assert.equal(tracker.breakdown.speed,1);
+  assert.equal(tracker.breakdown.pace,1);
+  assert.equal(tracker.total,2);
   sample(6,2000,{paused:true});sample(9,3000,{paused:true});
   sample(300,4000,{seeking:true});sample(300,5000);sample(300,6000);
-  assert.equal(tracker.total,1);
+  assert.equal(tracker.total,2);
 });
 test('undo refunds skip credit once and paused jumps earn no time',()=>{
   const tracker=new SavingsTracker();
-  assert.equal(tracker.skip(30,1.5,true),20);
+  assert.equal(tracker.skip(30,1.5,true),30);
   assert.equal(tracker.skip(30,1.5,false),0);
-  tracker.refund(20);assert.equal(tracker.total,0);
+  tracker.refund(30);assert.equal(tracker.total,0);
+  assert.equal(tracker.skip(30,0.5,true),60);
 });
 test('normalizeBaseSpeed clamps valid channel playback speeds and treats 0 or invalid as default',()=>{
   assert.equal(normalizeBaseSpeed(0),0);
@@ -317,14 +320,19 @@ test('buildTldrDigest stitches chopped 3s YouTube auto-captions into complete se
   assert.ok(digest.takeaways.some(t=>t.text.includes('natural skin color, and her camera system is better.')));
 });
 
-test('cycleQuickSpeed, stepQuickSpeed, shouldAutoAdvancePlaylist and computeThumbnailBadge cover all v1.42 controls',()=>{
-  assert.equal(cycleQuickSpeed(1),1.25);
+test('cycleQuickSpeed, stepQuickSpeed, shouldAutoAdvancePlaylist and computeThumbnailBadge cover all v1.42 and v1.50 speed controls',()=>{
+  assert.equal(cycleQuickSpeed(1),1.05);
+  assert.equal(cycleQuickSpeed(1.05),1.1);
+  assert.equal(cycleQuickSpeed(1.1),1.15);
+  assert.equal(cycleQuickSpeed(1.15),1.25);
+  assert.equal(cycleQuickSpeed(1.2),1.25);
   assert.equal(cycleQuickSpeed(1.25),1.5);
   assert.equal(cycleQuickSpeed(1.35),1.5);
   assert.equal(cycleQuickSpeed(1.75),2);
   assert.equal(cycleQuickSpeed(2),1);
-  assert.equal(stepQuickSpeed(1,1),1.1);
-  assert.equal(stepQuickSpeed(1,-1),0.9);
+  assert.equal(stepQuickSpeed(1,1),1.05);
+  assert.equal(stepQuickSpeed(1,2),1.1);
+  assert.equal(stepQuickSpeed(1,-1),0.95);
   assert.equal(stepQuickSpeed(0.5,-3),0.5);
   assert.equal(stepQuickSpeed(2.95,2),3);
 
@@ -395,7 +403,7 @@ test('SavingsTracker breakdown, drainDelta, refund and lifetime Today/7-day/All-
   assert.equal(summary.weekSec,65);  // 45 + 20
   assert.equal(summary.allTimeSec,165); // 65 + 100
   assert.equal(summary.videosCount,2);
-  assert.deepEqual(summary.breakdown,{skip:140,speed:6,silence:4,reel:15});
+  assert.deepEqual(summary.breakdown,{skip:140,speed:6,pace:0,silence:4,reel:15});
 
   // SponsorBlock POI highlights feed into buildTldrDigest even with no AI or heatmap.
   const poiDigest=buildTldrDigest({
@@ -716,6 +724,73 @@ test('v1.49: multi-product TL;DR cleans prompt jargon & mid-word chops, anchors 
       assert.ok(!/\bwi…$/.test(h.preview),`Mid-word preview truncation found: ${h.preview}`);
     }
   }
-  assert.ok(balanced.highlights.some(h=>h.label==='AutoBarista: Verdict & recommendation'),'Second AutoBarista clip disambiguated as Verdict & recommendation');
+  assert.ok( balanced.highlights.some(h=>h.label==='AutoBarista: Verdict & recommendation'),'Second AutoBarista clip disambiguated as Verdict & recommendation');
   assert.ok(skim.reelDuration<balanced.reelDuration && balanced.reelDuration<deep.reelDuration,`Expected skim (${skim.reelDuration}) < balanced (${balanced.reelDuration}) < deep (${deep.reelDuration})`);
+});
+
+test('v1.50: subtle normal playback speeds (1.05x/1.1x) conserve exact wall-clock savings vs 1x across normal play, speed-throughs, skips, lifetime ledger and badges',()=>{
+  assert.deepEqual(NORMAL_SPEED_OPTIONS,[1,1.05,1.1,1.15,1.2,1.25,1.35,1.5,1.75,2]);
+
+  // 1) Pure normal playback at 1.1x: 11s of video watched in 10s wall-clock (ten 1s ticks) saves 1.0s in the pace bucket.
+  const tracker=new SavingsTracker();
+  const el={};
+  for (let i=0;i<=10;i++) {
+    tracker.sample({time:i*1.1,now:i*1000,paused:false,seeking:false,rate:1.1,baseRate:1.1,sped:false,element:el});
+  }
+  assert.ok(Math.abs(tracker.breakdown.pace-1)<1e-6,`Expected 1s pace saving, got ${tracker.breakdown.pace}`);
+  assert.equal(tracker.breakdown.speed,0);
+  assert.ok(Math.abs(tracker.total-1)<1e-6);
+
+  // 2) Entering a 3x Auto-Cut speed-through (11..20s = 9s video in 3s wall-clock) while normal speed is 1.1x:
+  //    cutGain = 9/1.1 - 3 = 5.1818s, paceGain = 9 - 9/1.1 = 0.8181s -> sum = 6.0s exact!
+  tracker.sample({time:11,now:10000,paused:false,seeking:false,rate:3,baseRate:1.1,sped:true,element:el});
+  tracker.sample({time:15.5,now:11500,paused:false,seeking:false,rate:3,baseRate:1.1,sped:true,element:el});
+  tracker.sample({time:20,now:13000,paused:false,seeking:false,rate:3,baseRate:1.1,sped:true,element:el});
+  assert.ok(Math.abs(tracker.total-7)<1e-6,`20s of video in 13s wall-clock must save exactly 7s, got ${tracker.total}`);
+
+  // 3) Skipping 20..50s (30s) credits full 30s vs 1x (50s traversed in 13s wall-clock = 37s saved), and undo refunds 30s cleanly.
+  const skipCredit=tracker.skip(30,1.1,true,'skip');
+  assert.equal(skipCredit,30);
+  assert.ok(Math.abs(tracker.total-37)<1e-6);
+  tracker.refund(skipCredit);
+  assert.ok(Math.abs(tracker.total-7)<1e-6);
+  tracker.skip(30,1.1,true,'skip');
+
+  // 4) Lifetime ledger aggregates and summarizes the pace bucket alongside skip and speed.
+  const delta=tracker.drainDelta();
+  assert.ok(delta && delta.pace>1.8 && delta.speed>5.1 && delta.skip===30);
+  const store=recordLifetimeSavings(null,delta,{dayStr:'2026-12-14',videoId:'videoPACE01'});
+  const summary=summarizeLifetimeSavings(store,'2026-12-14');
+  assert.equal(summary.todaySec,37);
+  assert.equal(summary.breakdown.pace,Math.round(delta.pace));
+  assert.equal(summary.breakdown.speed,Math.round(delta.speed));
+  assert.equal(summary.breakdown.skip,30);
+
+  // 5) Thumbnail runtime badges include baseRate > 1 on cut or prepared videos without cluttering ordinary uncut cards.
+  const cutBadge=computeThumbnailBadge({
+    durationSec:600,
+    segments:[{start:10,end:40,action:'skip'},{start:30,end:60,action:'speed'}],
+    speedRate:3,
+    baseRate:1.1,
+  });
+  // 30s skip + 20s @ 3x (6.67s) + 550s @ 1.1x (500s) = 506.67s -> 507s (8:27), saving 93s vs 1x.
+  assert.equal(cutBadge.effectiveSec,507);
+  assert.equal(cutBadge.savedSec,93);
+  assert.equal(cutBadge.label,'→ 8:27');
+
+  const prepPaceOnly=computeThumbnailBadge({durationSec:330,segments:[],prepared:true,baseRate:1.1});
+  assert.equal(prepPaceOnly.effectiveSec,300);
+  assert.equal(prepPaceOnly.savedSec,30);
+  assert.equal(prepPaceOnly.label,'⚡ → 5:00');
+  assert.equal(computeThumbnailBadge({durationSec:330,segments:[],prepared:false,baseRate:1.1}).label,'');
+
+  const clock=formatRemainingClock({
+    currentTime:0,
+    duration:600,
+    baseRate:1.05,
+    speedRate:3,
+    segments:[{start:20,end:50,action:'skip'},{start:575,end:599,action:'skip'}],
+  });
+  assert.equal(clock.label,'· 8:40 left');
+  assert.match(clock.title,/saves 1:20 total vs 1×/);
 });

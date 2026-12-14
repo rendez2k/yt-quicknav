@@ -1,5 +1,11 @@
 # YouTube Quick Nav + Cinema
 
+## Subtle normal playback speeds (`1.05×` / `1.1×`), global default normal speed & full `1×` time-saved accounting — 1.50.0 (14 December 2026)
+
+- **Subtle normal playback speeds (`1.05×`, `1.1×`, `1.15×`, `1.2×` before `1.25×`):** Keeps Auto-Cut's amber speed-through sections fast (`2×–4×`) while letting normal kept sections run slightly faster without sounding rushed. Clicking the **`⏩` speed pill** now cycles `1× → 1.05× → 1.1× → 1.15× → 1.25× → 1.5× → 1.75× → 2×`, scrolling steps by **`±0.05×`**, **`Shift+click`** pins the rate for the current channel (`★`), and **`Alt+click`** saves it as your global default normal speed across all videos.
+- **Persistent global "Normal playback speed" (`normalSpeed`):** Set your default normal playback speed (`1×`, `1.05×`, `1.1×`, `1.15×`, `1.2×`, `1.25×`, `1.35×`, `1.5×`, `1.75×`, `2×`) directly inside **`✂️ Auto-Cut`** or the extension popup — per-channel overrides still win when pinned, and auto-ignored music videos automatically stay at `1×`.
+- **Full `1×` wall-clock time-saved accounting (`Normal speed` / `pace`):** Every second saved by watching normal sections above `1×` is now tracked continuously against `1×` wall-clock time — reflected live in `saved this viewing`, the popup's **`⏱️ Time saved`** breakdown (`Normal speed`), **`✂️ Auto-Cut`** potential saving (`incl. 1.1× normal`), the player's **`· mm:ss left`** remaining clock (`saves mm:ss total vs 1×`), and prepared / cut **`→ mm:ss`** thumbnail runtime badges.
+
 ## Self-healing extension storage quota (`AI usage could not be saved`), rolled-up usage ledger & Watch Later timeout prevention — 1.49.1 (7 December 2026)
 
 - **Fixes `"AI usage could not be saved. No new request was authorised."` (`chrome.storage.local` 10 MB quota exhaustion):** Automatically purges orphaned legacy `cutCacheV1..cutCacheV15` blobs on startup, rolls up settled 90-day usage ledger entries per `(day, videoId, status)` without losing daily or per-video totals, caps steady-state plan and channel-shingle caches, and self-heals transparently on any storage quota write error.
@@ -689,7 +695,7 @@ immediately. Refresh open video tabs after reloading/updating the extension.
 
 ## Packaging for a friend (no keys shared)
 
-Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.49.1.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
+Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.50.0.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
 
 ## Development checks
 
