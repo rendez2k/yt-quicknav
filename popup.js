@@ -69,11 +69,20 @@ chrome.storage.sync.get(DEFAULTS, (settings) => {
     if (hint) hint.textContent = (YqnControls.presets[id]?.description || "") +
       " Defaults apply unless a channel has saved settings. Presets keep your AI switches unchanged.";
   };
+  const syncSelectValue = (input, val) => {
+    if (input.tagName === "SELECT" && val !== "" && val != null && ![...input.options].some((o) => o.value === String(val))) {
+      const opt = document.createElement("option");
+      opt.value = String(val);
+      opt.textContent = input.id === "normalSpeed" || input.id === "speedRate" ? `${val}×` : String(val);
+      input.appendChild(opt);
+    }
+    input.value = val;
+  };
   applyPopupSettings = (patch) => {
     for (const [k, v] of Object.entries(patch)) {
       settings[k] = v;
       const input = document.getElementById(k);
-      if (input) { if (VALUE_FIELDS[k]) input.value = v; else input.checked = !!v; }
+      if (input) { if (VALUE_FIELDS[k]) syncSelectValue(input, v); else input.checked = !!v; }
     }
     showPreset(settings.cutPreset);
     renderCostWarning(settings);
@@ -90,7 +99,7 @@ chrome.storage.sync.get(DEFAULTS, (settings) => {
     if (!el) continue;
 
     if (VALUE_FIELDS[key]) {
-      el.value = settings[key];
+      syncSelectValue(el, settings[key]);
       el.addEventListener("change", () => {
         // Zero is a legitimate value (e.g. minCutMinutes 0 = disabled), so
         // only fall back to the default on empty/invalid input.
@@ -265,7 +274,7 @@ void refreshTimeSaved();
 
 const UPDATE_STORAGE_KEY = "yqnUpdateStatusV1";
 const UPDATE_TTL_MS = 12 * 60 * 60 * 1000;
-const currentExtVersion = chrome.runtime?.getManifest?.()?.version || "1.50.0";
+const currentExtVersion = chrome.runtime?.getManifest?.()?.version || "1.50.1";
 const extVersionEl = document.getElementById("extVersion");
 if (extVersionEl) extVersionEl.textContent = `v${currentExtVersion}`;
 

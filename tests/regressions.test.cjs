@@ -71,6 +71,7 @@ function harness() {
       fetchSponsorBlock,
       pois(id) { return poiCache.get(id) || []; },
       setManualBaseSpeed,
+      persistDefaultNormalSpeed,
       getEffectiveNormalRate,
       flushLifetimeSavings,
       handleShortsPage,
@@ -1199,4 +1200,58 @@ test('free signals: creator chapters, channel memory, comments and storyboard st
   ], 100);
   assert.deepEqual(JSON.parse(JSON.stringify(capped)).map((s) => [s.start, s.end, s.rateCap ?? null]), [[0, 20, null], [20, 60, 2], [60, 100, null]]);
   assert.equal(context.YqnControls.resolveSpeedRate({ action: 'speed', start: 0, end: 30, rateCap: 2 }, 1, 3), 2);
+});
+
+test('v1.50.1: persistent normal speed survives navigation, YouTube stream-load 1x resets, pre-roll ads, and 0:00 speed intros', () => {
+  const { api, context, video } = harness();
+  let adShowing = false;
+  context.document.querySelector = (sel) => {
+    if (sel.startsWith('#movie_player,')) {
+      return { classList: { contains: (cls) => adShowing && cls === 'ad-showing' } };
+    }
+    return null;
+  };
+  context.chrome.storage.sync = { set() {} };
+
+  // 1) Setting 1.1x via speed pill / persistDefaultNormalSpeed sets both playbackRate and defaultPlaybackRate.
+  video.playbackRate = 1;
+  api.persistDefaultNormalSpeed(1.1, true);
+  assert.equal(video.playbackRate, 1.1);
+  assert.equal(video.defaultPlaybackRate, 1.1);
+
+  // 2) Navigating to a new video preserves 1.1x immediately even from 1x initial player state.
+  context.location.search = '?v=videoBBBBBB';
+  video.playbackRate = 1;
+  api.resetControls();
+  api.setSettings({ autoCut: true });
+  api.setPreferencesFor('videoBBBBBB');
+  assert.equal(video.playbackRate, 1.1, 'New video starts at 1.1x immediately on navigation');
+  assert.equal(video.defaultPlaybackRate, 1.1);
+
+  // 3) Simulate YouTube swapping v.src / movie_player resetting video.playbackRate = 1 on loadedmetadata & ratechange.
+  video.playbackRate = 1;
+  api.onCutTick({ target: video, type: 'loadedmetadata' });
+  assert.equal(video.playbackRate, 1.1, 'loadedmetadata 1x reset snaps back to 1.1x');
+  video.playbackRate = 1;
+  api.onCutTick({ target: video, type: 'ratechange' });
+  assert.equal(video.playbackRate, 1.1, 'Unprompted player ratechange 1x reset snaps back to 1.1x');
+
+  // 4) Pre-roll ad resets defaultPlaybackRate to 1 during ad, then immediately restores 1.1x when ad ends.
+  adShowing = true;
+  video.playbackRate = 1;
+  api.onCutTick({ target: video, type: 'play' });
+  assert.equal(video.defaultPlaybackRate, 1);
+  adShowing = false;
+  api.onCutTick({ target: video, type: 'loadeddata' });
+  assert.equal(video.playbackRate, 1.1, 'Post-ad main video transition immediately restores 1.1x');
+  assert.equal(video.defaultPlaybackRate, 1.1);
+
+  // 5) Starting inside a 0:00-0:15 3x intro speed segment still restores to 1.1x (never 1x) at 0:15.
+  api.setPlan({ videoId: 'videoBBBBBB', segments: [{ start: 0, end: 15, action: 'speed', reason: 'intro' }] });
+  video.currentTime = 2;
+  api.onCutTick({ target: video, type: 'timeupdate' });
+  assert.equal(video.playbackRate, 3);
+  video.currentTime = 16;
+  api.onCutTick({ target: video, type: 'timeupdate' });
+  assert.equal(video.playbackRate, 1.1);
 });

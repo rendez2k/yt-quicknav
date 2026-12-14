@@ -1,5 +1,10 @@
 # YouTube Quick Nav + Cinema
 
+## Persistent normal playback speed across every new video (`⏩` pill persistence, HTML5 `defaultPlaybackRate` & post-ad/stream-swap lock) — 1.50.1 (14 December 2026)
+
+- **`⏩` toolbar pill remembers your normal speed across videos:** Clicking or scrolling the **`⏩` speed pill** (`1.05×`, `1.1×`, `1.15×`, `1.25×`…) now saves your chosen normal playback speed directly across every new video you open (while `Shift+click` still pins per-channel overrides with `★`, and `Alt+click` sets or resets the global default from a pinned channel).
+- **Stops YouTube's player & pre-roll ads from resetting new videos to `1×`:** Sets HTML5 `video.defaultPlaybackRate` alongside `playbackRate`, applies your saved normal speed immediately at navigation start (without waiting for async page metadata), re-applies automatically after pre-roll ads finish, and snaps back whenever YouTube's stream loader resets `<video>.playbackRate` to `1×` on `loadedmetadata`, `loadeddata`, `canplay`, `playing`, or `ratechange` — while still respecting intentional speed changes made in YouTube's native `⚙️` menu or `Shift+<` / `Shift+>`.
+
 ## Subtle normal playback speeds (`1.05×` / `1.1×`), global default normal speed & full `1×` time-saved accounting — 1.50.0 (14 December 2026)
 
 - **Subtle normal playback speeds (`1.05×`, `1.1×`, `1.15×`, `1.2×` before `1.25×`):** Keeps Auto-Cut's amber speed-through sections fast (`2×–4×`) while letting normal kept sections run slightly faster without sounding rushed. Clicking the **`⏩` speed pill** now cycles `1× → 1.05× → 1.1× → 1.15× → 1.25× → 1.5× → 1.75× → 2×`, scrolling steps by **`±0.05×`**, **`Shift+click`** pins the rate for the current channel (`★`), and **`Alt+click`** saves it as your global default normal speed across all videos.
@@ -695,7 +700,7 @@ immediately. Refresh open video tabs after reloading/updating the extension.
 
 ## Packaging for a friend (no keys shared)
 
-Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.50.0.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
+Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.50.1.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
 
 ## Development checks
 

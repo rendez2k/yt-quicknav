@@ -100,7 +100,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
         summary:'Fixture summary',takeaways:['Fixture takeaway'],mentions:[]
       })}]}});
     });
-    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.50.0';
+    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.50.1';
     await context.route('https://api.github.com/**', async route => {
       const headers={'access-control-allow-origin':'*','content-type':'application/json'};
       return route.fulfill({status:200,headers,json:{
@@ -1296,7 +1296,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await worker.evaluate(async()=>{
         await chrome.storage.local.clear();
         await chrome.storage.sync.set({
-          autoCut:true,cutPreset:'custom',cutMessaging:true,cutBoring:false,
+          autoCut:true,cutPreset:'custom',cutMessaging:true,cutBoring:false,normalSpeed:1,
           showSpeed:true,showLoop:true,showScreenshot:true,showRealRemaining:true,
           cleanEndscreen:true,redirectShorts:false,shortcutsEnabled:true,
           aiHighlights:false,jevCuts:false,thoroughAnalysis:false,
@@ -1412,7 +1412,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await worker.evaluate(async()=>{
         await chrome.storage.local.clear();
         await chrome.storage.sync.set({
-          autoCut:false,showTldr:true,tldrDepth:'balanced',redirectShorts:false,shortcutsEnabled:true,
+          autoCut:false,normalSpeed:1,showTldr:true,tldrDepth:'balanced',redirectShorts:false,shortcutsEnabled:true,
           aiHighlights:false,jevCuts:false,thoroughAnalysis:false,
         });
       });
@@ -1458,7 +1458,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await worker.evaluate(async()=>{
         await chrome.storage.local.clear();
         await chrome.storage.sync.set({
-          autoCut:true,cutPreset:'quick',cutBoring:true,autoCutPlus:true,cutMessaging:false,
+          autoCut:true,cutPreset:'quick',cutBoring:true,autoCutPlus:true,cutMessaging:false,normalSpeed:1,
           speedRate:3,aiHighlights:false,jevCuts:false,thoroughAnalysis:false,minCutMinutes:0,
         });
       });
@@ -1526,7 +1526,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       const singleRow=await page.evaluate(()=>{const a=document.querySelector('#yqn-quick-bar .yqn-link-strip').getBoundingClientRect();const b=document.querySelector('#yqn-tools-btn').getBoundingClientRect();return Math.abs(a.top-b.top)<4;});
       assert.equal(singleRow,true,'All 19 toolbar controls fit on a single row at 1120px watch width');
 
-      assert.equal(await popup.locator('#extVersion').textContent(),'v1.50.0');
+      assert.equal(await popup.locator('#extVersion').textContent(),'v1.50.1');
       await popup.locator('#checkUpdatesBtn').click();
       await page.waitForTimeout(50);
       await popup.waitForFunction(()=>!document.querySelector('#updateBanner')?.hidden);
@@ -1549,12 +1549,27 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await page.goto('https://www.youtube.com/watch?v=videoEEEEEE');
       await page.waitForFunction(()=>document.querySelector('video')?.duration===600);
       await page.waitForFunction(()=>document.querySelector('#yqn-cut-btn')?.textContent?.includes('Auto-Cut · 2'));
-      await page.locator('#yqn-cut-btn').click();
-      await page.locator('#yqn-normal-speed').selectOption('1.1');
+      // Clicking the toolbar speed pill (1x -> 1.05x -> 1.1x) persists across new videos AND survives YouTube resetting playbackRate=1 on stream swap.
+      await page.locator('#yqn-speed-btn').click();
+      await page.locator('#yqn-speed-btn').click();
       await page.waitForFunction(()=>Math.abs((document.querySelector('video')?.playbackRate||0)-1.1)<0.01);
       assert.equal(await page.locator('#yqn-speed-btn .yqn-speed-label').textContent(),'1.1×');
+      await page.locator('#yqn-cut-btn').click();
+      assert.equal(await page.locator('#yqn-normal-speed').inputValue(),'1.1');
       assert.match(await page.locator('#yqn-cut-panel .yqn-cp-sum').textContent(),/\(incl\. 1\.1× normal\)/);
       await page.keyboard.press('Escape');
+
+      await page.goto('https://www.youtube.com/watch?v=videoBBBBBB');
+      await page.waitForFunction(()=>document.querySelector('video')?.duration===600 && Math.abs((document.querySelector('video')?.playbackRate||0)-1.1)<0.01);
+      // Simulate YouTube's player resetting video.playbackRate = 1 after delayed stream load.
+      await page.evaluate(()=>{
+        const v=document.querySelector('video');
+        v.playbackRate=1;
+        v.dispatchEvent(new Event('loadedmetadata'));
+        v.dispatchEvent(new Event('ratechange'));
+      });
+      await page.waitForFunction(()=>Math.abs((document.querySelector('video')?.playbackRate||0)-1.1)<0.01);
+      assert.equal(await page.locator('#yqn-speed-btn .yqn-speed-label').textContent(),'1.1×');
 
       // Global normalSpeed persists across video navigation and earns real wall-clock pace savings during normal playback.
       await worker.evaluate(()=>chrome.storage.sync.set({normalSpeed:2}));
