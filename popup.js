@@ -274,7 +274,7 @@ void refreshTimeSaved();
 
 const UPDATE_STORAGE_KEY = "yqnUpdateStatusV1";
 const UPDATE_TTL_MS = 12 * 60 * 60 * 1000;
-const currentExtVersion = chrome.runtime?.getManifest?.()?.version || "1.50.1";
+const currentExtVersion = chrome.runtime?.getManifest?.()?.version || "1.51.0";
 const extVersionEl = document.getElementById("extVersion");
 if (extVersionEl) extVersionEl.textContent = `v${currentExtVersion}`;
 

@@ -2,8 +2,8 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 require('../cut-controls.js');
 const {
-  NORMAL_SPEED_OPTIONS, presetPatch, applyEdits, editRange, normalizeBaseSpeed,
-  cycleQuickSpeed, stepQuickSpeed, shouldAutoAdvancePlaylist, computeThumbnailBadge,
+  NORMAL_SPEED_OPTIONS, WATCH_LATER_COMPLETE_RATIO, presetPatch, applyEdits, editRange, normalizeBaseSpeed,
+  cycleQuickSpeed, stepQuickSpeed, shouldAutoAdvancePlaylist, shouldAutoRemoveWatchLater, computeThumbnailBadge,
   computeRemainingWatchTime, formatRemainingClock, advanceAbLoop, parseShortsPath, buildFrameFilename,
   recordLifetimeSavings, summarizeLifetimeSavings,
   coalesceMicroGaps, annotateSpeechDensity, resolveSpeedRate,
@@ -793,4 +793,27 @@ test('v1.50: subtle normal playback speeds (1.05x/1.1x) conserve exact wall-cloc
   });
   assert.equal(clock.label,'· 8:40 left');
   assert.match(clock.title,/saves 1:20 total vs 1×/);
+});
+
+test('v1.51: shouldAutoRemoveWatchLater fires strictly above 90% only when on Watch Later (or unknown) and guards ads, live streams, seeks and manual adds',()=>{
+  assert.equal(WATCH_LATER_COMPLETE_RATIO,0.9);
+  const base={
+    enabled:true,inWatchLater:true,membershipKnown:true,
+    currentTime:540.5,duration:600,mainDuration:600,playedSec:1.2,
+    playing:true,ended:false,isAd:false,isLive:false,seeking:false,
+    alreadyHandled:false,manuallyAdded:false,outroSkipping:false,
+  };
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,currentTime:540}),{trigger:false,checkFirst:false},'Exact 90.0% waits for >90%');
+  assert.deepEqual(shouldAutoRemoveWatchLater(base),{trigger:true,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,inWatchLater:false,membershipKnown:true}),{trigger:false,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,inWatchLater:false,membershipKnown:false}),{trigger:true,checkFirst:true});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,enabled:false}),{trigger:false,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,alreadyHandled:true}),{trigger:false,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,manuallyAdded:true}),{trigger:false,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,isAd:true}),{trigger:false,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,isLive:true}),{trigger:false,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,seeking:true}),{trigger:false,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,playedSec:0.1}),{trigger:false,checkFirst:false});
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,duration:15,currentTime:14,mainDuration:600}),{trigger:false,checkFirst:false},'Ad duration mismatch never triggers removal');
+  assert.deepEqual(shouldAutoRemoveWatchLater({...base,playedSec:0.05,outroSkipping:true,currentTime:595}),{trigger:true,checkFirst:false},'Outro skip past 90% triggers removal cleanly');
 });

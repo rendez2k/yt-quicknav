@@ -100,7 +100,9 @@ test('installed extension: playback, preferences, editing, navigation, failures 
         summary:'Fixture summary',takeaways:['Fixture takeaway'],mentions:[]
       })}]}});
     });
-    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.50.1';
+    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.51.0';
+    const wlServerSet=new Set();
+    const wlEditCalls=[];
     await context.route('https://api.github.com/**', async route => {
       const headers={'access-control-allow-origin':'*','content-type':'application/json'};
       return route.fulfill({status:200,headers,json:{
@@ -132,6 +134,21 @@ test('installed extension: playback, preferences, editing, navigation, failures 
         return route.fulfill({json:{initialSegments:Array.from({length:60},(_,i)=>({
           transcriptSegmentRenderer:{startMs:String(i*10000),endMs:String((i+1)*10000),snippet:{runs:[{text:fixtureText(i)}]}}
         }))}});
+      }
+      if (route.request().url().includes('/youtubei/v1/playlist/get_add_to_playlist')) {
+        const body=route.request().postDataJSON?.()||{};
+        const vid=Array.isArray(body.videoIds)?body.videoIds[0]:'';
+        const inWL=wlServerSet.has(vid);
+        return route.fulfill({json:{contents:[{addToPlaylistRenderer:{playlists:[{playlistAddToOptionRenderer:{playlistId:'WL',title:{simpleText:'Watch Later'},containsSelectedVideos:inWL?'ALL':'NONE'}}]}}]}});
+      }
+      if (route.request().url().includes('/youtubei/v1/browse/edit_playlist')) {
+        const body=route.request().postDataJSON?.()||{};
+        wlEditCalls.push(body);
+        for (const act of body.actions||[]) {
+          if (act.action==='ACTION_REMOVE_VIDEO_BY_VIDEO_ID') wlServerSet.delete(act.removedVideoId);
+          if (act.action==='ACTION_ADD_VIDEO') wlServerSet.add(act.addedVideoId);
+        }
+        return route.fulfill({json:{status:'STATUS_SUCCEEDED'}});
       }
       if (route.request().resourceType() !== 'document') return route.fulfill({status:404,body:''});
       await route.fulfill({contentType:'text/html',body:`<!doctype html><html><head><style>
@@ -1526,7 +1543,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       const singleRow=await page.evaluate(()=>{const a=document.querySelector('#yqn-quick-bar .yqn-link-strip').getBoundingClientRect();const b=document.querySelector('#yqn-tools-btn').getBoundingClientRect();return Math.abs(a.top-b.top)<4;});
       assert.equal(singleRow,true,'All 19 toolbar controls fit on a single row at 1120px watch width');
 
-      assert.equal(await popup.locator('#extVersion').textContent(),'v1.50.1');
+      assert.equal(await popup.locator('#extVersion').textContent(),'v1.51.0');
       await popup.locator('#checkUpdatesBtn').click();
       await page.waitForTimeout(50);
       await popup.waitForFunction(()=>!document.querySelector('#updateBanner')?.hidden);
@@ -1586,6 +1603,42 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await pacePopup.waitForFunction(()=>/Normal speed \d+s/.test(document.querySelector('#savedBreakdown')?.textContent||''));
       await pacePopup.close();
       await worker.evaluate(()=>chrome.storage.sync.set({normalSpeed:1}));
+
+      // v1.51: Once playback passes >90%, automatically removes the video from Watch Later if it is on Watch Later (even with Auto-Cut off), and leaves non-WL videos untouched.
+      wlServerSet.clear();
+      wlServerSet.add('videoEEEEEE');
+      wlEditCalls.length=0;
+      await context.addCookies([{name:'SAPISID',value:'fixture_sapisid_value',domain:'www.youtube.com',path:'/',secure:true}]);
+      await worker.evaluate(async()=>{
+        await chrome.storage.sync.set({autoCut:false,autoRemoveWatchLater:true,showToggle:true,normalSpeed:1});
+      });
+      await page.goto('https://www.youtube.com/watch?v=videoEEEEEE');
+      await page.waitForFunction(()=>document.querySelector('video')?.duration===600);
+      await page.waitForFunction(()=>document.querySelector('#yqn-wl-btn')?.getAttribute('aria-pressed')==='true');
+      // Playing at 50% (300s/600s) keeps Watch Later membership intact.
+      await page.evaluate(()=>{const v=document.querySelector('video');v.currentTime=300;return v.play();});
+      await page.waitForTimeout(550);
+      assert.equal(wlEditCalls.length,0,'Below 90% must not remove from Watch Later');
+      assert.equal(await page.locator('#yqn-wl-btn').getAttribute('aria-pressed'),'true');
+      // Playing past 90% (541s/600s = 90.17%) triggers exactly one Watch Later removal and flips #yqn-wl-btn to Save.
+      await page.evaluate(()=>{document.querySelector('video').currentTime=541;});
+      await page.waitForFunction(()=>document.querySelector('#yqn-wl-btn')?.getAttribute('aria-pressed')==='false');
+      await page.evaluate(()=>document.querySelector('video').pause());
+      assert.equal(wlEditCalls.length,1);
+      assert.equal(wlEditCalls[0].playlistId,'WL');
+      assert.deepEqual(wlEditCalls[0].actions,[{action:'ACTION_REMOVE_VIDEO_BY_VIDEO_ID',removedVideoId:'videoEEEEEE'}]);
+      assert.equal(wlServerSet.has('videoEEEEEE'),false);
+      assert.match(await page.locator('#yqn-toast').textContent(),/Watched >90% — removed from Watch Later/);
+
+      // Non-Watch-Later video watched past >90% triggers zero edit_playlist calls.
+      wlEditCalls.length=0;
+      await page.goto('https://www.youtube.com/watch?v=videoAAAAAA');
+      await page.waitForFunction(()=>document.querySelector('video')?.duration===600);
+      await page.waitForFunction(()=>document.querySelector('#yqn-wl-btn')?.getAttribute('aria-pressed')==='false');
+      await page.evaluate(()=>{const v=document.querySelector('video');v.currentTime=542;return v.play();});
+      await page.waitForTimeout(650);
+      await page.evaluate(()=>document.querySelector('video').pause());
+      assert.equal(wlEditCalls.length,0,'Non-WL video must make zero edit_playlist requests at >90%');
     });
     assert.deepEqual(errors,[]);
   } finally {

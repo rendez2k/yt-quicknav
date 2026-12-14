@@ -43,6 +43,7 @@
     cleanEndscreen: true,
     redirectShorts: false,
     autoAdvancePlaylist: true,
+    autoRemoveWatchLater: true,
     autoCut: false,
     cutPreset: 'custom',
     thoroughAnalysis: false,
@@ -109,6 +110,40 @@
     if (!Number.isFinite(dur) || dur < 15) return false;
     if (!seg || seg.action !== 'skip' || !Number.isFinite(+seg.start) || !Number.isFinite(+seg.end)) return false;
     return +seg.end - +seg.start >= 2 && +seg.end >= dur - 3;
+  }
+  const WATCH_LATER_COMPLETE_RATIO = 0.9;
+  function shouldAutoRemoveWatchLater({
+    enabled = true,
+    inWatchLater = false,
+    membershipKnown = true,
+    currentTime = 0,
+    duration = 0,
+    mainDuration = 0,
+    playedSec = 0,
+    playing = false,
+    ended = false,
+    isAd = false,
+    isLive = false,
+    seeking = false,
+    alreadyHandled = false,
+    manuallyAdded = false,
+    outroSkipping = false,
+  } = {}) {
+    const none = { trigger: false, checkFirst: false };
+    if (enabled === false || alreadyHandled || manuallyAdded || isAd || isLive || seeking) return none;
+    if (!playing && !ended && !outroSkipping) return none;
+    const vDur = Number(duration);
+    const mDur = Number(mainDuration);
+    const effDur = Number.isFinite(mDur) && mDur > 0 ? mDur : vDur;
+    if (!Number.isFinite(effDur) || effDur < 5) return none;
+    if (Number.isFinite(mDur) && mDur > 0 && Number.isFinite(vDur) && vDur > 0) {
+      if (Math.abs(vDur - mDur) > Math.max(5, mDur * 0.05)) return none;
+    }
+    if (!outroSkipping && !(Number(playedSec) >= 0.35)) return none;
+    const cur = Number(currentTime);
+    if (!Number.isFinite(cur) || cur / effDur <= WATCH_LATER_COMPLETE_RATIO) return none;
+    if (membershipKnown && !inWatchLater) return none;
+    return { trigger: true, checkFirst: !membershipKnown };
   }
   function computeThumbnailBadge({ durationSec = 0, segments = [], poiHighlights = [], speedRate = 3, baseRate = 1, prepared = false } = {}) {
     const dur = Number.isFinite(+durationSec) && +durationSec > 0 ? +durationSec : 0;
@@ -2209,5 +2244,5 @@
     }));
   }
 
-  globalThis.YqnControls={defaults,NORMAL_SPEED_OPTIONS,sponsorPattern,presets,presetPatch,preferenceKeys,presetKeys,fmtStamp,normalizeBaseSpeed,cycleQuickSpeed,stepQuickSpeed,shouldAutoAdvancePlaylist,computeThumbnailBadge,computeRemainingWatchTime,formatRemainingClock,advanceAbLoop,parseShortsPath,buildFrameFilename,minHighlightCoverageRatio,speedOutsideHighlights,cutsFromHeatmap,localDayKey,recordLifetimeSavings,summarizeLifetimeSavings,cleanEdits,editRange,applyEdits,coalesceMicroGaps,annotateSpeechDensity,resolveSpeedRate,effectiveSpeedEnd,nextBoundaryDelayMs,isTimeBuffered,shouldBurstShortSkip,formatSkipToast,tldrReelBudget,buildTldrDigest,formatTldrMarkdown,SavingsTracker,SilenceDetector};
+  globalThis.YqnControls={defaults,NORMAL_SPEED_OPTIONS,WATCH_LATER_COMPLETE_RATIO,sponsorPattern,presets,presetPatch,preferenceKeys,presetKeys,fmtStamp,normalizeBaseSpeed,cycleQuickSpeed,stepQuickSpeed,shouldAutoAdvancePlaylist,shouldAutoRemoveWatchLater,computeThumbnailBadge,computeRemainingWatchTime,formatRemainingClock,advanceAbLoop,parseShortsPath,buildFrameFilename,minHighlightCoverageRatio,speedOutsideHighlights,cutsFromHeatmap,localDayKey,recordLifetimeSavings,summarizeLifetimeSavings,cleanEdits,editRange,applyEdits,coalesceMicroGaps,annotateSpeechDensity,resolveSpeedRate,effectiveSpeedEnd,nextBoundaryDelayMs,isTimeBuffered,shouldBurstShortSkip,formatSkipToast,tldrReelBudget,buildTldrDigest,formatTldrMarkdown,SavingsTracker,SilenceDetector};
 })();

@@ -980,6 +980,41 @@
       return;
     }
 
+    if (data.type === "wl-auto-remove") {
+      if (data.checkFirst) {
+        const chk = await checkWatchLater(data.videoId);
+        if (!chk.ok || !chk.inWL) {
+          window.postMessage(
+            {
+              source: "yqn-injected",
+              type: "wl-auto-remove-result",
+              videoId: data.videoId,
+              ok: chk.ok,
+              removed: false,
+              inWL: chk.ok ? !!chk.inWL : false,
+              message: chk.message || "",
+            },
+            window.location.origin
+          );
+          return;
+        }
+      }
+      const result = await editWatchLater(data.videoId, "remove");
+      window.postMessage(
+        {
+          source: "yqn-injected",
+          type: "wl-auto-remove-result",
+          videoId: data.videoId,
+          ok: result.ok,
+          removed: !!result.ok,
+          inWL: !result.ok,
+          message: result.message || "",
+        },
+        window.location.origin
+      );
+      return;
+    }
+
     if (data.type === "wl-request") {
       const result = await editWatchLater(data.videoId, data.action);
       window.postMessage(

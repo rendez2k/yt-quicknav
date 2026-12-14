@@ -1,5 +1,10 @@
 # YouTube Quick Nav + Cinema
 
+## Automatic Watch Later removal past `>90%` playback — 1.51.0 (14 December 2026)
+
+- **Automatically removes watched videos from Watch Later once playback passes `>90%` (`autoRemoveWatchLater`):** Works whether you opened the video from the Watch Later playlist (`list=WL`) or from Home, Subscriptions, Search, or an external link (checking Watch Later membership automatically in the background, even when Auto-Cut or the `➕ Save` toolbar button is turned off).
+- **Handles Auto-Cut outro skips & protects ads, live streams, seeks, and manual saves:** Triggers cleanly when Auto-Cut skips an outro to the end of the video (including playlist auto-advance), flips **`✓ Saved`** back to **`➕ Save`** once removed, never makes removal calls on videos that aren't in Watch Later, and never fires during ads, live streams, background preparation, or after manually clicking **`➕ Save`** during the same viewing. Toggleable anytime in the popup (`✓ Auto-remove Watch Later at >90%`).
+
 ## Persistent normal playback speed across every new video (`⏩` pill persistence, HTML5 `defaultPlaybackRate` & post-ad/stream-swap lock) — 1.50.1 (14 December 2026)
 
 - **`⏩` toolbar pill remembers your normal speed across videos:** Clicking or scrolling the **`⏩` speed pill** (`1.05×`, `1.1×`, `1.15×`, `1.25×`…) now saves your chosen normal playback speed directly across every new video you open (while `Shift+click` still pins per-channel overrides with `★`, and `Alt+click` sets or resets the global default from a pinned channel).
@@ -700,7 +705,7 @@ immediately. Refresh open video tabs after reloading/updating the extension.
 
 ## Packaging for a friend (no keys shared)
 
-Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.50.1.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
+Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.51.0.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
 
 ## Development checks
 

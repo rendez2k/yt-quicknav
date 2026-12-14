@@ -2619,6 +2619,87 @@
   // Video IDs for which YouTube has confirmed Watch Later membership,
   // so we stop re-asking once we have a real answer.
   const wlStatusFor = new Set();
+  const wlKnownMembership = new Map();
+  let wlAutoHandledFor = null;
+  let wlManuallyAddedFor = null;
+  let wlPlayedSec = 0;
+  let wlPlaySample = null;
+
+  function setKnownWlMembership(videoId, inWL) {
+    if (!videoId) return;
+    if (wlKnownMembership.size >= 200 && !wlKnownMembership.has(videoId)) {
+      const first = wlKnownMembership.keys().next().value;
+      if (first) wlKnownMembership.delete(first);
+    }
+    wlKnownMembership.set(videoId, !!inWL);
+  }
+
+  function requestWatchLaterCheckIfNeeded(videoId = getVideoId()) {
+    if (!videoId || !isWatchPage()) return;
+    if (globalThis.YqnPreparation?.role && !globalThis.YqnPreparation.viewing) return;
+    const fromWL = new URLSearchParams(location.search).get("list") === "WL";
+    if (fromWL && !wlKnownMembership.has(videoId)) {
+      setKnownWlMembership(videoId, true);
+      wlStatusFor.add(videoId);
+    }
+    const wlBtn = document.getElementById("yqn-wl-btn");
+    if (!wlStatusFor.has(videoId) && (wlBtn || settings.autoRemoveWatchLater !== false)) {
+      window.postMessage(
+        { source: "yqn", type: "wl-check", videoId },
+        location.origin
+      );
+    }
+  }
+
+  function sampleAndCheckWatchLaterProgress(v, e, { outroSkipping = false, effectiveTime = null } = {}) {
+    if (!v || !isWatchPage() || isAdPlaying()) return;
+    if (globalThis.YqnPreparation?.role && !globalThis.YqnPreparation.viewing) return;
+    const vid = getVideoId();
+    if (!vid || preferencesFor !== vid || wlBusy) return;
+    const now = performance.now();
+    const seeking = !!(v.seeking || e?.type === "seeking");
+    if (!v.paused && !seeking && wlPlaySample && wlPlaySample.videoId === vid && !wlPlaySample.paused && !wlPlaySample.seeking) {
+      const dt = (now - wlPlaySample.now) / 1000;
+      const moved = (v.currentTime || 0) - wlPlaySample.time;
+      if (dt > 0 && dt <= 2.5 && moved > 0) wlPlayedSec += dt;
+    }
+    wlPlaySample = { videoId: vid, time: v.currentTime || 0, now, paused: !!v.paused, seeking };
+    if (settings.autoRemoveWatchLater === false || wlAutoHandledFor === vid) return;
+    const fromWL = new URLSearchParams(location.search).get("list") === "WL";
+    if (fromWL && !wlKnownMembership.has(vid)) {
+      setKnownWlMembership(vid, true);
+      wlStatusFor.add(vid);
+    }
+    const membershipKnown = wlStatusFor.has(vid) && wlKnownMembership.has(vid);
+    const inWatchLater = membershipKnown ? !!wlKnownMembership.get(vid) : false;
+    const mainDur = lastPlanInfo?.duration > 0
+      ? lastPlanInfo.duration
+      : (lastVideoMeta?.videoId === vid && lastVideoMeta.duration > 0 ? lastVideoMeta.duration : 0);
+    const curT = Number.isFinite(effectiveTime) ? effectiveTime : (v.currentTime || 0);
+    const decision = YqnControls.shouldAutoRemoveWatchLater({
+      enabled: settings.autoRemoveWatchLater !== false,
+      inWatchLater,
+      membershipKnown,
+      currentTime: curT,
+      duration: v.duration || 0,
+      mainDuration: mainDur,
+      playedSec: wlPlayedSec,
+      playing: !v.paused,
+      ended: e?.type === "ended",
+      isAd: false,
+      isLive: !!currentVideoLive,
+      seeking,
+      alreadyHandled: wlAutoHandledFor === vid,
+      manuallyAdded: wlManuallyAddedFor === vid,
+      outroSkipping,
+    });
+    if (!decision.trigger) return;
+    wlAutoHandledFor = vid;
+    window.postMessage(
+      { source: "yqn", type: "wl-auto-remove", videoId: vid, checkFirst: decision.checkFirst },
+      location.origin
+    );
+  }
 
   // Sync the toggle buttons' colours with current state.
   function refreshStates() {
@@ -2631,28 +2712,27 @@
     updateTopicUI();
     updateVolumeUI();
 
+    const videoId = getVideoId();
+    const fromWL = new URLSearchParams(location.search).get("list") === "WL";
+    if (videoId && fromWL && !wlKnownMembership.has(videoId)) {
+      setKnownWlMembership(videoId, true);
+      wlStatusFor.add(videoId);
+    }
     const wlBtn = document.getElementById("yqn-wl-btn");
     if (wlBtn) {
-      const videoId = getVideoId();
-      // Watching from the Watch Later playlist? Then it's definitely in WL.
-      const fromWL = new URLSearchParams(location.search).get("list") === "WL";
-      localGet({ wlState: {} }, ({ wlState }) => {
-        applyState(wlBtn, fromWL || (videoId && !!wlState[videoId]));
-      });
-      if (fromWL) {
-        applyState(wlBtn, true);
-        if (videoId) wlStatusFor.add(videoId);
-      }
-      // Ask YouTube whether it's really in Watch Later. Retry on each
-      // refresh until we get an answer — the injected helper may not have
-      // loaded yet on the first attempt (postMessage isn't queued).
-      if (videoId && !wlStatusFor.has(videoId)) {
-        window.postMessage(
-          { source: "yqn", type: "wl-check", videoId },
-          location.origin
-        );
+      if (videoId && wlKnownMembership.has(videoId)) {
+        applyState(wlBtn, wlKnownMembership.get(videoId));
+      } else {
+        localGet({ wlState: {} }, ({ wlState }) => {
+          if (videoId && wlKnownMembership.has(videoId)) {
+            applyState(wlBtn, wlKnownMembership.get(videoId));
+          } else {
+            applyState(wlBtn, fromWL || (videoId && !!wlState[videoId]));
+          }
+        });
       }
     }
+    requestWatchLaterCheckIfNeeded(videoId);
   }
 
   let barMounting = false;
@@ -2812,9 +2892,31 @@
         return;
       }
       wlStatusFor.add(data.videoId);
+      setKnownWlMembership(data.videoId, !!data.inWL);
       updateWlState(data.videoId, !!data.inWL);
       if (getVideoId() === data.videoId) {
         applyState(document.getElementById("yqn-wl-btn"), data.inWL);
+      }
+      return;
+    }
+
+    if (data.type === "wl-auto-remove-result") {
+      if (!data.ok) {
+        dlog("[YQN] Auto Watch Later remove skipped/failed:", data.message || "unknown");
+        return;
+      }
+      wlStatusFor.add(data.videoId);
+      setKnownWlMembership(data.videoId, false);
+      updateWlState(data.videoId, false);
+      if (getVideoId() === data.videoId) {
+        applyState(document.getElementById("yqn-wl-btn"), false);
+      }
+      if (data.removed) {
+        if (outroAdvancedFor === data.videoId) {
+          toast("⏭ Skipped outro → next in playlist · removed from Watch Later");
+        } else if (getVideoId() === data.videoId) {
+          toast("✓ Watched >90% — removed from Watch Later");
+        }
       }
       return;
     }
@@ -2832,6 +2934,10 @@
     }
 
     const added = action === "add";
+    wlStatusFor.add(data.videoId);
+    setKnownWlMembership(data.videoId, added);
+    if (added && getVideoId() === data.videoId) wlManuallyAddedFor = data.videoId;
+    else if (!added && wlManuallyAddedFor === data.videoId) wlManuallyAddedFor = null;
     updateWlState(data.videoId, added);
     toast(added ? "Added to Watch Later" : "Removed from Watch Later");
     applyState(document.getElementById("yqn-wl-btn"), added);
@@ -5969,7 +6075,7 @@
       cutControllerIntervalMs = wantMs;
       cutControllerTimer = setInterval(() => {
         if (!alive()) { clearBoundaryTimer(); restorePlaybackRate(controlledVideo); return; }
-        if (isWatchPage() && (settings.autoCut || tldrReel || toolsPreview || abLoop || settings.showRealRemaining !== false || configuredDefaultNormalSpeed() > 1.005 || currentChannelSpeed > 0 || manualVideoSpeed > 0)) attachCutController();
+        if (isWatchPage() && (settings.autoCut || tldrReel || toolsPreview || abLoop || settings.showRealRemaining !== false || settings.autoRemoveWatchLater !== false || configuredDefaultNormalSpeed() > 1.005 || currentChannelSpeed > 0 || manualVideoSpeed > 0)) attachCutController();
         else { clearBoundaryTimer(); restorePlaybackRate(controlledVideo); updatePlaybackStatus(); }
       }, wantMs);
     }
@@ -6154,6 +6260,7 @@
     if (!v.__yqnSped && !isYoutubeHoldBoostActive() && e.type !== "seeking") {
       v.__yqnSteadyRate = v.playbackRate;
     }
+    sampleAndCheckWatchLaterProgress(v, e);
     if (!autoCutActive) {
       updatePlaybackStatus(v);
       return;
@@ -6231,11 +6338,13 @@
           outroAdvancedFor = curVid;
           viewingSavings.skip(Math.max(0, Math.min(dur || Infinity, seg.end) - t), baseRate, true, "skip");
           void flushLifetimeSavings(curVid, viewingSavings, 0.05);
+          sampleAndCheckWatchLaterProgress(v, e, { outroSkipping: true, effectiveTime: Math.min(dur || Infinity, seg.end) });
           toast("⏭ Skipped outro → next in playlist");
           nextBtn.click();
           return;
         }
         v.currentTime = Math.min(v.duration || Infinity, seg.end + 0.01);
+        sampleAndCheckWatchLaterProgress(v, e, { outroSkipping: !v.paused, effectiveTime: v.currentTime });
         const credit = viewingSavings.skip(Math.max(0, v.currentTime - t), baseRate, !v.paused, "skip");
         scheduleSavingsFlush(400);
         // Consecutive skip fragments are one replayable cut (for example an
@@ -6479,6 +6588,10 @@
     tldrLoadingFor = null;
     tldrFetchedFor = null;
     outroAdvancedFor = null;
+    wlAutoHandledFor = null;
+    wlManuallyAddedFor = null;
+    wlPlayedSec = 0;
+    wlPlaySample = null;
     abLoop = null;
     document.getElementById("yqn-time-left")?.remove();
     showKeptSections = false;
@@ -6523,10 +6636,15 @@
     }
     if (!isWatchPage() || pageVideo !== getVideoId()) return;
     if (
-      (settings.showRealRemaining !== false || configuredDefaultNormalSpeed() > 1.005 || currentChannelSpeed > 0) &&
+      (settings.showRealRemaining !== false || settings.autoRemoveWatchLater !== false || configuredDefaultNormalSpeed() > 1.005 || currentChannelSpeed > 0) &&
       (!globalThis.YqnPreparation?.role || globalThis.YqnPreparation.viewing)
     ) {
       attachCutController();
+    }
+    if (!globalThis.YqnPreparation?.role || globalThis.YqnPreparation.viewing) {
+      [0, 800, 2500].forEach((ms) => setTimeout(() => {
+        if (getVideoId() === pageVideo) requestWatchLaterCheckIfNeeded(pageVideo);
+      }, ms));
     }
     updatePlaybackStatus();
     renderCutPanelIfOpen();
