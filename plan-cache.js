@@ -2,9 +2,14 @@
 (() => {
   const storageKey='cutCacheV16';
   const legacyKeys=Array.from({length:15},(_,i)=>'cutCacheV'+(i+1));
-  const defaults={cutMessaging:true,cutBoring:true,autoCutPlus:false,aiHighlights:false,aiModel:'claude-haiku-5-5',anthropicKey:'',jevCuts:false,typesafeKey:'',thoroughAnalysis:false,chapterCuts:true,channelMemory:true,commentSignals:true,visualCheck:true,visualAI:true};
-  const key=s=>JSON.stringify(['v5',s.cutMessaging,s.cutBoring,s.autoCutPlus,s.aiHighlights,s.aiModel,!!s.anthropicKey,s.jevCuts,!!s.typesafeKey,s.thoroughAnalysis,
-    s.chapterCuts!==false,s.channelMemory!==false,s.commentSignals!==false,s.visualCheck!==false,s.visualAI!==false]);
+  const defaults={cutMessaging:true,cutBoring:true,autoCutPlus:false,aiHighlights:false,aiProvider:'anthropic',aiModel:'claude-haiku-5-5',anthropicKey:'',ollamaModel:'qwen2.5:14b',ollamaUrl:'http://127.0.0.1:11434',jevCuts:false,typesafeKey:'',thoroughAnalysis:false,chapterCuts:true,channelMemory:true,commentSignals:true,visualCheck:true,visualAI:true};
+  const key=s=>{
+    const ollama=s.aiProvider==='ollama';
+    const modelKey=ollama?`ollama:${s.ollamaModel||'qwen2.5:14b'}`:s.aiModel;
+    const readyKey=ollama?Boolean(s.ollamaModel||'qwen2.5:14b'):!!s.anthropicKey;
+    return JSON.stringify(['v5',s.cutMessaging,s.cutBoring,s.autoCutPlus,s.aiHighlights,modelKey,readyKey,s.jevCuts,!!s.typesafeKey,s.thoroughAnalysis,
+      s.chapterCuts!==false,s.channelMemory!==false,s.commentSignals!==false,s.visualCheck!==false,s.visualAI!==false]);
+  };
   async function purgeLegacy(local){
     if(typeof local?.remove==='function')try{await local.remove(legacyKeys);}catch{}
   }

@@ -5,7 +5,22 @@
   const day = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
   // Standard direct API prices, USD / million tokens, checked 30 October 2026.
   // https://platform.claude.com/docs/en/about-claude/pricing
+  const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
+  function normalizeOllamaUrl(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return DEFAULT_OLLAMA_URL;
+    const m = /^http:\/\/(127\.0\.0\.1|localhost)(?::(\d{1,5}))?(?:\/.*)?$/i.exec(text);
+    if (!m) return DEFAULT_OLLAMA_URL;
+    const host = m[1].toLowerCase();
+    const port = m[2] ? Number(m[2]) : 11434;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return DEFAULT_OLLAMA_URL;
+    return `http://${host}:${port}`;
+  }
+  function isVisionOllamaModel(modelName) {
+    return /(?:^|[:.\d_-])vl(?:$|[:.\d_-])|(?:^|[:_-])(vision|llava|minicpm-v|moondream|pixtral|bakllava|gemma3)(?:$|[:.\d_-])/i.test(String(modelName || ''));
+  }
   function rates(model, prompt = 0, jevRate = 0) {
+    if (typeof model === 'string' && model.startsWith('ollama:')) return {input:0,output:0,read:0};
     if (model === 'jev-latest') return jevRate > 0 ? {input:jevRate,output:0,read:jevRate} : null;
     if (model === 'claude-haiku-5-5') return prompt > 100000 ? {input:0.5,output:2.5,read:0.05} : {input:0.1,output:0.5,read:0.01};
     if (model === 'claude-haiku-4-5-20251001') return {input:1,output:5,read:0.1};
@@ -36,7 +51,7 @@
   // an expensive model, Thorough analysis, or both. Null when AI analysis is
   // off or the cost is within 5x of a standard Haiku 5.5 analysis.
   function modelCostWarning(settings) {
-    if (!settings?.aiHighlights) return null;
+    if (!settings?.aiHighlights || settings.aiProvider === 'ollama') return null;
     const thorough=!!settings.thoroughAnalysis;
     const cheap=price('claude-haiku-5-5',TYPICAL_ANALYSIS);
     const one=price(settings.aiModel,thorough?THOROUGH_REQUEST:TYPICAL_ANALYSIS);
@@ -251,7 +266,7 @@
     ['filler','Tangent / filler'],
     ['poi_highlight','Highlight (point of interest)'],
   ];
-  function sponsorBlockPayload({videoId,start,end,duration,category='sponsor',userId,version='1.51.0'}={}) {
+  function sponsorBlockPayload({videoId,start,end,duration,category='sponsor',userId,version='1.52.0'}={}) {
     if (typeof videoId!=='string'||!/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw new Error('This video does not have a valid 11-character YouTube video ID.');
     if (!sbCategories.some(([id])=>id===category)) throw new Error('Choose a valid SponsorBlock category.');
     if (typeof userId!=='string'||userId.trim().length<16) throw new Error('Local SponsorBlock submitter ID could not be generated.');
@@ -274,7 +289,7 @@
       endTime:Math.round(r.end*1000)/1000,
       category,
       userID:userId.trim(),
-      userAgent:`YouTubeQuickNav/${String(version||'1.51.0').replace(/[^\w.-]/g,'')}`,
+      userAgent:`YouTubeQuickNav/${String(version||'1.52.0').replace(/[^\w.-]/g,'')}`,
       actionType:isPoi?'poi':'skip',
     };
     if (Number.isFinite(duration)&&duration>0) out.videoDuration=Math.round(duration*1000)/1000;
@@ -397,7 +412,9 @@
         if (!Object.prototype.hasOwnProperty.call(obj.settings,k)) continue;
         const val=obj.settings[k];
         if (typeof val===typeof defVal&&(typeof val!=='number'||Number.isFinite(val))) {
-          syncPatch[k]=typeof val==='string'?val.slice(0,120):val;
+          if (k==='aiProvider') syncPatch[k]=val==='ollama'?'ollama':'anthropic';
+          else if (k==='ollamaUrl') syncPatch[k]=normalizeOllamaUrl(val);
+          else syncPatch[k]=typeof val==='string'?val.slice(0,120):val;
         }
       }
     }
@@ -538,5 +555,5 @@
     const summary=(firstBullet||String(releaseJson.name||'').trim()).slice(0,140);
     return {valid:true,hasUpdate,currentVersion:cleanCur,latestVersion,zipUrl,releaseUrl,summary};
   }
-  globalThis.YqnToolsModel={GITHUB_REPO,compareSemver,parseReleaseUpdate,day,rates,price,estimate,modelCostWarning,totals,signature,parseTime,range,evidence,answerSchema,validateAnswer,notesMarkdown,normalizeCaptionLines,findActiveCaptionIndex,formatTranscriptQuote,searchTranscript,sbCategories,sponsorBlockPayload,searchAllNotes,allNotesMarkdown,buildBackup,parseBackup,diagnosis};
+  globalThis.YqnToolsModel={GITHUB_REPO,DEFAULT_OLLAMA_URL,normalizeOllamaUrl,isVisionOllamaModel,compareSemver,parseReleaseUpdate,day,rates,price,estimate,modelCostWarning,totals,signature,parseTime,range,evidence,answerSchema,validateAnswer,notesMarkdown,normalizeCaptionLines,findActiveCaptionIndex,formatTranscriptQuote,searchTranscript,sbCategories,sponsorBlockPayload,searchAllNotes,allNotesMarkdown,buildBackup,parseBackup,diagnosis};
 })();

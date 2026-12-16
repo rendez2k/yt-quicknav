@@ -100,7 +100,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
         summary:'Fixture summary',takeaways:['Fixture takeaway'],mentions:[]
       })}]}});
     });
-    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.51.0';
+    let nextRequests=0, transcriptRequests=0, fallbackTranscript=false,nativeTopicFixture=false,longVideoFixture=false,longHeatmapFixture=false,ghReleaseVersion='1.52.0';
     const wlServerSet=new Set();
     const wlEditCalls=[];
     await context.route('https://api.github.com/**', async route => {
@@ -1543,7 +1543,7 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       const singleRow=await page.evaluate(()=>{const a=document.querySelector('#yqn-quick-bar .yqn-link-strip').getBoundingClientRect();const b=document.querySelector('#yqn-tools-btn').getBoundingClientRect();return Math.abs(a.top-b.top)<4;});
       assert.equal(singleRow,true,'All 19 toolbar controls fit on a single row at 1120px watch width');
 
-      assert.equal(await popup.locator('#extVersion').textContent(),'v1.51.0');
+      assert.equal(await popup.locator('#extVersion').textContent(),'v1.52.0');
       await popup.locator('#checkUpdatesBtn').click();
       await page.waitForTimeout(50);
       await popup.waitForFunction(()=>!document.querySelector('#updateBanner')?.hidden);
@@ -1639,6 +1639,91 @@ test('installed extension: playback, preferences, editing, navigation, failures 
       await page.waitForTimeout(650);
       await page.evaluate(()=>document.querySelector('video').pause());
       assert.equal(wlEditCalls.length,0,'Non-WL video must make zero edit_playlist requests at >90%');
+
+      // v1.52: Local Ollama provider auto-discovers models, streams NDJSON through background.js at $0 spend, and powers Auto-Cut, TL;DR, and Video tools -> Ask without an Anthropic key.
+      await worker.evaluate(()=>{
+        self.ollamaChats=[];
+        const prevFetch=self.fetch;
+        self.fetch=async(url,options)=>{
+          const u=String(url);
+          if(u==='http://127.0.0.1:11434/api/tags'){
+            return new Response(JSON.stringify({models:[
+              {name:'qwen2.5:14b',details:{parameter_size:'14.8B'}},
+              {name:'llama3.2:3b',details:{parameter_size:'3.2B'}},
+            ]}),{status:200,headers:{'content-type':'application/json'}});
+          }
+          if(u==='http://127.0.0.1:11434/api/chat'){
+            const req=JSON.parse(options?.body||'{}');
+            self.ollamaChats.push({model:req.model,stream:req.stream,hasFormat:!!req.format,numCtx:req.options?.num_ctx});
+            const sysText=(req.messages||[]).find(m=>m.role==='system')?.content||'';
+            const userText=(req.messages||[]).find(m=>m.role==='user')?.content||'';
+            let payload;
+            if(userText.includes('Return {"ok":true}')){
+              payload={ok:true};
+            }else if(sysText.includes('YQN_VIDEO_QUESTION')){
+              const input=JSON.parse(userText);
+              const line=input.lines.find(l=>l.id===2)||input.lines[0];
+              payload={status:'supported',answer:'Local Ollama confirmed the Acme sponsor discount.',citations:[{lineId:line.id,quote:line.text}]};
+            }else{
+              payload={
+                summary:'Local Ollama summary of demonstrations and benchmarks.',
+                highlights:[{start:0,end:110},{start:160,end:360},{start:420,end:600}],
+                skip:[{start:120,end:150,reason:'local ollama sponsor'}],
+                chapters:[{start:0,title:'Overview'},{start:160,title:'Benchmarks'}],
+                takeaways:['Local Ollama takeaway from transcript.'],
+                mentions:[{name:'Acme tool',url:''}],
+              };
+            }
+            const full=JSON.stringify(payload);
+            const half=Math.floor(full.length/2);
+            const ndjson=JSON.stringify({model:req.model,message:{role:'assistant',content:full.slice(0,half)},done:false})+'\n'+
+              JSON.stringify({model:req.model,message:{role:'assistant',content:full.slice(half)},done:true,done_reason:'stop',prompt_eval_count:420,eval_count:95})+'\n';
+            return new Response(ndjson,{status:200,headers:{'content-type':'application/x-ndjson'}});
+          }
+          return prevFetch(url,options);
+        };
+      });
+
+      await worker.evaluate(async()=>{
+        await chrome.storage.local.clear();
+        await chrome.storage.sync.set({
+          autoCut:true,cutPreset:'custom',cutMessaging:false,cutBoring:false,
+          aiHighlights:true,aiProvider:'anthropic',anthropicKey:'',ollamaModel:'qwen2.5:14b',ollamaUrl:'http://127.0.0.1:11434',
+          aiDailyBudget:0.0001,aiVideoBudget:0.0001,thoroughAnalysis:false,jevCuts:false,showTools:true,showCut:true,showTldr:true,
+        });
+      });
+
+      const ollamaPopup=await context.newPage();
+      await ollamaPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+      assert.equal(await ollamaPopup.locator('details').count(),1,'Popup maintains single <details> element');
+      await ollamaPopup.locator('#aiProvider').selectOption('ollama');
+      await ollamaPopup.waitForFunction(()=>document.querySelector('#ollamaModel option[value="llama3.2:3b"]')!==null);
+      assert.equal(await ollamaPopup.locator('#anthropicKey').isVisible(),false,'Anthropic key row hidden when Ollama selected');
+      assert.equal(await ollamaPopup.locator('#ollamaModel').isVisible(),true,'Ollama model row visible');
+      await ollamaPopup.locator('#testOllama').click();
+      await ollamaPopup.waitForFunction(()=>document.querySelector('#ollamaStatus')?.textContent.includes('✓ Ollama ready (qwen2.5:14b)'));
+      assert.match(await ollamaPopup.locator('#aiUsage').textContent(),/Today: \$0\.0000/);
+      await ollamaPopup.close();
+
+      await page.goto('https://www.youtube.com/watch?v=videoAAAAAA');
+      await page.waitForFunction(()=>document.querySelector('video')?.duration===600);
+      await page.waitForFunction(()=>/Auto-Cut · [1-9]/.test(document.querySelector('#yqn-cut-btn')?.textContent||''));
+      await page.locator('#yqn-cut-btn').click();
+      assert.match(await page.locator('#yqn-cut-panel .yqn-cp-sum').textContent(),/Ollama: qwen2\.5:14b/);
+      await page.keyboard.press('Escape');
+
+      // Video tools -> Ask video works with local Ollama and $0 spend (no Anthropic key).
+      await page.locator('#yqn-tools-btn').click();
+      const tools=page.locator('#yqn-tools');
+      await tools.getByRole('button',{name:'Ask video',exact:true}).click();
+      await tools.getByLabel('Question',{exact:true}).fill('What sponsor is mentioned?');
+      await tools.getByRole('button',{name:'Ask this video',exact:true}).click();
+      await page.waitForFunction(()=>document.querySelector('#yqn-tools .yqn-tools-answer')?.textContent.includes('Local Ollama confirmed the Acme sponsor discount.'));
+      await tools.getByRole('button',{name:'Close',exact:true}).click();
+
+      const recordedChats=await worker.evaluate(()=>self.ollamaChats);
+      assert.ok(recordedChats.length>=3 && recordedChats.every(c=>c.model==='qwen2.5:14b'&&c.stream===true&&c.hasFormat===true&&c.numCtx>=2048));
+      await worker.evaluate(()=>chrome.storage.sync.set({aiProvider:'anthropic',aiHighlights:false,aiDailyBudget:0,aiVideoBudget:0}));
     });
     assert.deepEqual(errors,[]);
   } finally {

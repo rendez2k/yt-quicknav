@@ -8,8 +8,11 @@ const VALUE_FIELDS = {
   aiDailyBudget: "number",
   aiVideoBudget: "number",
   jevInputPrice: "number",
+  aiProvider: "string",
   anthropicKey: "string",
   typesafeKey: "string",
+  ollamaModel: "string",
+  ollamaUrl: "string",
   normalSpeed: "number",
   speedRate: "number",
   aiModel: "string",
@@ -63,6 +66,75 @@ function renderCostWarning(settings) {
     (w.noDailyLimit ? " No daily limit is set." : "");
 }
 
+function syncProviderVisibility(provider) {
+  const isOllama = provider === "ollama";
+  document.querySelectorAll('[data-ai-provider="anthropic"]').forEach((el) => { el.hidden = isOllama; });
+  document.querySelectorAll('[data-ai-provider="ollama"]').forEach((el) => { el.hidden = !isOllama; });
+}
+
+async function loadOllamaModels({ showStatus = false } = {}) {
+  const select = document.getElementById("ollamaModel");
+  const urlInput = document.getElementById("ollamaUrl");
+  const status = document.getElementById("ollamaStatus");
+  if (!select) return [];
+  const baseUrl = YqnToolsModel.normalizeOllamaUrl(urlInput?.value);
+  if (urlInput && urlInput.value.trim() && urlInput.value.trim() !== baseUrl) urlInput.value = baseUrl;
+  const currentVal = select.value || DEFAULTS.ollamaModel;
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: "yqn-proxy-fetch",
+      url: `${baseUrl}/api/tags`,
+      options: { method: "GET" },
+    });
+    if (!res?.ok) {
+      if (showStatus && status) {
+        status.textContent = res?.status === 403
+          ? "✗ 403 — set OLLAMA_ORIGINS=chrome-extension://* & restart Ollama"
+          : `✗ ${res?.errorText || res?.error || `HTTP ${res?.status || "unreachable"}`}`;
+        status.className = "keystatus err";
+      }
+      return [];
+    }
+    const models = Array.isArray(res.body?.models)
+      ? res.body.models
+          .filter((m) => m && typeof m.name === "string" && m.name.trim())
+          .map((m) => ({
+            name: m.name.trim(),
+            sizeLabel: typeof m.details?.parameter_size === "string" ? m.details.parameter_size.trim() : "",
+          }))
+      : [];
+    if (models.length) {
+      select.replaceChildren();
+      for (const m of models) {
+        const opt = document.createElement("option");
+        opt.value = m.name;
+        opt.textContent = m.sizeLabel ? `${m.name} (${m.sizeLabel})` : m.name;
+        select.appendChild(opt);
+      }
+      let nextVal = currentVal;
+      if (!models.some((m) => m.name === currentVal)) {
+        nextVal = models[0].name;
+        await chrome.storage.sync.set({ ollamaModel: nextVal });
+      }
+      select.value = nextVal;
+      if (showStatus && status) {
+        status.textContent = `✓ ${models.length} local model${models.length === 1 ? "" : "s"} found`;
+        status.className = "keystatus ok";
+      }
+    } else if (showStatus && status) {
+      status.textContent = "✗ No models installed (run: ollama pull qwen2.5:14b)";
+      status.className = "keystatus err";
+    }
+    return models;
+  } catch (e) {
+    if (showStatus && status) {
+      status.textContent = "✗ " + ((e && e.message) || "Cannot reach Ollama");
+      status.className = "keystatus err";
+    }
+    return [];
+  }
+}
+
 chrome.storage.sync.get(DEFAULTS, (settings) => {
   const hint = document.getElementById("presetHint");
   const showPreset = (id) => {
@@ -84,9 +156,12 @@ chrome.storage.sync.get(DEFAULTS, (settings) => {
       const input = document.getElementById(k);
       if (input) { if (VALUE_FIELDS[k]) syncSelectValue(input, v); else input.checked = !!v; }
     }
+    syncProviderVisibility(settings.aiProvider);
     showPreset(settings.cutPreset);
     renderCostWarning(settings);
   };
+  syncProviderVisibility(settings.aiProvider);
+  if (settings.aiProvider === "ollama") void loadOllamaModels({ showStatus: false });
   showPreset(settings.cutPreset);
   const save = (key, value) => {
     const patch = key === "cutPreset" ? YqnControls.presetPatch(value) :
@@ -114,7 +189,13 @@ chrome.storage.sync.get(DEFAULTS, (settings) => {
           if (el.max !== "" && el.max != null) val = Math.min(Number(el.max), val);
           el.value = val;
         }
+        if (key === "ollamaUrl") {
+          val = YqnToolsModel.normalizeOllamaUrl(val);
+          el.value = val;
+        }
         save(key, val);
+        if (key === "aiProvider" && val === "ollama") void loadOllamaModels({ showStatus: false });
+        if (key === "ollamaUrl") void loadOllamaModels({ showStatus: true });
       });
     } else {
       el.checked = !!settings[key];
@@ -200,6 +281,64 @@ setupKeyTest("testTypesafeKey", "typesafeKey", "typesafeKeyStatus", async (key) 
   throw new Error(`Test did not succeed (HTTP ${res.status}); retry when the service is available`);
 });
 
+document.getElementById("refreshOllamaModels")?.addEventListener("click", () => {
+  void loadOllamaModels({ showStatus: true });
+});
+
+document.getElementById("testOllama")?.addEventListener("click", async () => {
+  const btn = document.getElementById("testOllama");
+  const status = document.getElementById("ollamaStatus");
+  if (!btn || !status) return;
+  status.textContent = "Testing…";
+  status.className = "keystatus";
+  btn.disabled = true;
+  try {
+    await loadOllamaModels({ showStatus: false });
+    const baseUrl = YqnToolsModel.normalizeOllamaUrl(document.getElementById("ollamaUrl")?.value);
+    const modelName = document.getElementById("ollamaModel")?.value || DEFAULTS.ollamaModel;
+    const chatUrl = `${baseUrl}/api/chat`;
+    const res = await YqnAI.request(
+      chatUrl,
+      {
+        method: "POST",
+        body: JSON.stringify({ model: `ollama:${modelName}`, max_tokens: 16 }),
+      },
+      "key-test",
+      async () => {
+        const r = await chrome.runtime.sendMessage({
+          type: "yqn-ollama-chat",
+          url: chatUrl,
+          timeoutMs: 30000,
+          body: {
+            model: modelName,
+            stream: true,
+            format: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+            options: { num_ctx: 2048, num_predict: 16, temperature: 0 },
+            messages: [{ role: "user", content: 'Return {"ok":true}' }],
+          },
+        });
+        return { ok: !!r?.ok, status: Number(r?.status) || 0, body: r?.body || null, error: r?.error || "", errorText: r?.errorText || "" };
+      }
+    );
+    refreshUsage();
+    if (res.ok) {
+      status.textContent = `✓ Ollama ready (${modelName})`;
+      status.className = "keystatus ok";
+    } else if (res.status === 403) {
+      throw new Error("403 — set OLLAMA_ORIGINS=chrome-extension://* & restart Ollama");
+    } else if (res.status === 404) {
+      throw new Error(`Model "${modelName}" not found (ollama pull ${modelName})`);
+    } else {
+      throw new Error(res.errorText || res.error || `HTTP ${res.status || "unreachable"}`);
+    }
+  } catch (e) {
+    status.textContent = "✗ " + ((e && e.message) || "Cannot reach Ollama");
+    status.className = "keystatus err";
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 async function refreshUsage() {
   const target=document.getElementById('aiUsage');
   try {const u=await YqnAI.usage('key-test');target.textContent='Today: $'+u.today.usd.toFixed(4)+(u.today.unpriced?' + unpriced calls':'')+' · '+u.today.calls+' calls · '+u.today.uncertain+' estimated/pending. Usage shown for this extension only.';}
@@ -274,7 +413,7 @@ void refreshTimeSaved();
 
 const UPDATE_STORAGE_KEY = "yqnUpdateStatusV1";
 const UPDATE_TTL_MS = 12 * 60 * 60 * 1000;
-const currentExtVersion = chrome.runtime?.getManifest?.()?.version || "1.51.0";
+const currentExtVersion = chrome.runtime?.getManifest?.()?.version || "1.52.0";
 const extVersionEl = document.getElementById("extVersion");
 if (extVersionEl) extVersionEl.textContent = `v${currentExtVersion}`;
 

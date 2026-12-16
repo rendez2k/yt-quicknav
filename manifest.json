@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YouTube Quick Nav + Cinema",
-  "version": "1.51.0",
+  "version": "1.52.0",
   "description": "YouTube quick-access buttons, one-click Like/Watch Later, auto cinema mode, TL;DR summary + highlight reel, and Auto-Cut that skips sponsors and dull parts.",
   "permissions": [
     "storage",
@@ -47,7 +47,9 @@
     "https://sponsor.ajay.app/*",
     "https://api.anthropic.com/*",
     "https://api.typesafe.ai/*",
-    "https://i.ytimg.com/*"
+    "https://i.ytimg.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ],
   "action": {
     "default_title": "YouTube Quick Nav + Cinema",

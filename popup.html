@@ -89,7 +89,7 @@
         background: var(--warn-bg); color: var(--warn-fg);
         font-size: 11.5px; line-height: 1.45;
       }
-      .costwarn[hidden], .costwarn button.mini[hidden] { display: none; }
+      [hidden], .costwarn[hidden], .costwarn button.mini[hidden] { display: none !important; }
       .costwarn button.mini { display: block; margin-top: 6px; }
       .keystatus.ok { color: var(--ok); }
       .keystatus.err { color: var(--err); }
@@ -467,18 +467,25 @@
       <input type="number" id="minCutMinutes" min="0" max="30" step="0.5" />
     </div>
     <div class="row sub">
-      <label for="aiHighlights">AI highlights (Claude)</label>
+      <label for="aiHighlights">AI highlights &amp; summary</label>
       <input type="checkbox" id="aiHighlights" />
     </div>
     <div class="row sub">
+      <label for="aiProvider" title="Run AI analysis in the cloud with Claude or locally for free with Ollama">AI provider</label>
+      <select id="aiProvider">
+        <option value="anthropic">Claude (Anthropic API)</option>
+        <option value="ollama">Ollama (local — free)</option>
+      </select>
+    </div>
+    <div class="row sub" data-ai-provider="anthropic">
       <label for="anthropicKey">Anthropic API key</label>
       <input type="password" id="anthropicKey" placeholder="sk-ant-…" />
     </div>
-    <div class="row sub keytest">
+    <div class="row sub keytest" data-ai-provider="anthropic">
       <span id="anthropicKeyStatus" class="keystatus"></span>
       <button type="button" id="testAnthropicKey" class="mini">Test key</button>
     </div>
-    <div class="row sub">
+    <div class="row sub" data-ai-provider="anthropic">
       <label for="aiModel">AI model</label>
       <select id="aiModel">
         <option value="claude-haiku-5-5">Haiku 5.5 — fast, cheap</option>
@@ -491,8 +498,25 @@
       <span id="aiCostWarningText"></span>
       <button type="button" id="useCheapModel" class="mini">Use Haiku 5.5</button>
     </div>
+    <div class="row sub" data-ai-provider="ollama" hidden>
+      <label for="ollamaModel" title="Local model served by Ollama on this machine">Ollama model</label>
+      <select id="ollamaModel">
+        <option value="qwen2.5:14b">qwen2.5:14b</option>
+      </select>
+    </div>
+    <div class="row sub" data-ai-provider="ollama" hidden>
+      <label for="ollamaUrl" title="Local loopback Ollama server URL (127.0.0.1 or localhost)">Ollama server</label>
+      <input type="text" id="ollamaUrl" placeholder="http://127.0.0.1:11434" />
+    </div>
+    <div class="row sub keytest" data-ai-provider="ollama" hidden>
+      <span id="ollamaStatus" class="keystatus"></span>
+      <div style="display:flex;gap:4px">
+        <button type="button" id="refreshOllamaModels" class="mini" title="Reload installed models from local Ollama">Refresh</button>
+        <button type="button" id="testOllama" class="mini">Test Ollama</button>
+      </div>
+    </div>
     <div class="row sub">
-      <label for="visualAI" title="With AI highlights on: shows Claude a few tiny preview frames from stretches with no talking whose picture keeps changing, to tell a loading screen or B-roll from a demo worth seeing. Costs a fraction of a cent per video.">👁️ Let Claude check silent stretches</label>
+      <label for="visualAI" title="With AI highlights on: checks a few tiny preview frames from stretches with no talking whose picture keeps changing, to tell a loading screen or B-roll from a demo worth seeing (uses Claude or vision-capable Ollama models).">👁️ Check silent stretches (vision)</label>
       <input type="checkbox" id="visualAI" />
     </div>
     <div class="row sub">

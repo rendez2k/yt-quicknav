@@ -446,3 +446,31 @@ test('v1.49.1: usage ledger rolls up settled entries, preserves exact totals, an
   assert.equal(after.video.uncertain,1,'Uncertain count preserved across rollup');
   assert.equal(after.video.tokens,30*4200+1200,'Token sum preserved across rollup');
 });
+
+test('v1.52: local Ollama loopback allowlist, $0 usage pricing, vision model detection, and backup sanitization', () => {
+  assert.equal(m.normalizeOllamaUrl(''), 'http://127.0.0.1:11434');
+  assert.equal(m.normalizeOllamaUrl('http://localhost:11434/'), 'http://localhost:11434');
+  assert.equal(m.normalizeOllamaUrl('http://127.0.0.1:11435/api/chat'), 'http://127.0.0.1:11435');
+  assert.equal(m.normalizeOllamaUrl('https://evil.example:11434'), 'http://127.0.0.1:11434');
+  assert.equal(m.normalizeOllamaUrl('http://192.168.1.20:11434'), 'http://127.0.0.1:11434');
+
+  assert.equal(m.isVisionOllamaModel('qwen2.5:14b'), false);
+  assert.equal(m.isVisionOllamaModel('llama3.1:8b'), false);
+  assert.equal(m.isVisionOllamaModel('qwen2.5vl:7b'), true);
+  assert.equal(m.isVisionOllamaModel('llava:13b'), true);
+  assert.equal(m.isVisionOllamaModel('llama3.2-vision:11b'), true);
+  assert.equal(m.isVisionOllamaModel('gemma3:12b'), true);
+
+  assert.equal(m.price('ollama:qwen2.5:14b', { input_tokens: 18000, output_tokens: 2400 }), 0);
+  assert.equal(m.estimate('ollama:qwen2.5:14b', 45000, 4096), 0);
+  assert.equal(m.modelCostWarning({ aiHighlights: true, aiProvider: 'ollama', aiModel: 'claude-sonnet-5-5', thoroughAnalysis: true }), null);
+
+  const defaults = { aiProvider: 'anthropic', ollamaModel: 'qwen2.5:14b', ollamaUrl: 'http://127.0.0.1:11434', anthropicKey: '' };
+  const backup = m.buildBackup({ aiProvider: 'ollama', ollamaModel: 'qwen2.5:14b', ollamaUrl: 'http://localhost:11434' }, {}, defaults);
+  const tampered = JSON.parse(JSON.stringify(backup));
+  tampered.settings.ollamaUrl = 'https://attacker.invalid:9999';
+  const parsed = m.parseBackup(JSON.stringify(tampered), defaults);
+  assert.equal(parsed.syncPatch.aiProvider, 'ollama');
+  assert.equal(parsed.syncPatch.ollamaModel, 'qwen2.5:14b');
+  assert.equal(parsed.syncPatch.ollamaUrl, 'http://127.0.0.1:11434');
+});

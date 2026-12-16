@@ -1,5 +1,11 @@
 # YouTube Quick Nav + Cinema
 
+## Local Ollama AI analysis (`$0` local Auto-Cut, `⚡ TL;DR`, Thorough review, Watch Later preparation & `Ask video`) — 1.52.0 (16 December 2026)
+
+- **Selectable Local Ollama AI provider (`aiProvider: "ollama"`):** Run AI highlights, sponsor/filler cuts, executive summaries, key takeaways, chapters, two-pass **Thorough analysis**, **Watch Later background preparation** (full 15-video free batch size), and **`🧰 Video tools → Ask video`** completely locally and for **`$0`** via your local Ollama server (`http://127.0.0.1:11434`) — no Anthropic API key required, and transcripts never leave your PC.
+- **Auto-discovered local models + one-click `Test Ollama`:** Switching **AI provider** to **`Ollama (local — free)`** in the popup automatically lists your installed Ollama models (`qwen2.5:14b`, etc., with parameter sizes), enforces strict loopback-only security (`127.0.0.1` / `localhost`), and checks `OLLAMA_ORIGINS=chrome-extension://*` setup cleanly.
+- **MV3 streaming keepalive, instant GPU abort & smart context sizing:** Streams NDJSON chunks through `background.js` so Chrome never terminates the MV3 service worker on longer local runs, aborts in-flight local GPU generation immediately when navigating to another video, enforces Ollama JSON schemas (`format`), paces Thorough chunks 1-at-a-time for single-GPU throughput, dynamically sizes `8k–32k` `num_ctx`, and supports vision-capable Ollama models (`qwen2.5vl`, `llava`, `gemma3`, etc.) for silent-stretch checks while skipping vision calls cleanly on text-only models.
+
 ## Automatic Watch Later removal past `>90%` playback — 1.51.0 (14 December 2026)
 
 - **Automatically removes watched videos from Watch Later once playback passes `>90%` (`autoRemoveWatchLater`):** Works whether you opened the video from the Watch Later playlist (`list=WL`) or from Home, Subscriptions, Search, or an external link (checking Watch Later membership automatically in the background, even when Auto-Cut or the `➕ Save` toolbar button is turned off).
@@ -705,7 +711,7 @@ immediately. Refresh open video tabs after reloading/updating the extension.
 
 ## Packaging for a friend (no keys shared)
 
-Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.51.0.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
+Run `npm run pack` to audit every runtime file for hardcoded secrets, stage `dist/unpacked/`, and build a clean shareable archive at `dist/youtube-quick-nav-v1.52.0.zip` (including `HOW-TO-INSTALL.txt`, `Update-Windows.cmd`, and `Update-Mac-Linux.command`). Your personal API keys, notes, and settings live exclusively in Chrome's browser storage (`chrome.storage`), never in the extension files — and if you also share a settings file via **Export backup (.json)** in the popup, `anthropicKey` and `typesafeKey` are automatically stripped on both export and import.
 
 ## Development checks
 

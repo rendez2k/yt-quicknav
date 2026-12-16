@@ -9,12 +9,138 @@ importScripts("plan-cache.js", "video-tools-model.js", "usage-ledger.js", "prepa
  */
 
 const ALLOWED_HOSTS = ["https://api.typesafe.ai/", "https://api.anthropic.com/", "https://sponsor.ajay.app/"];
+const ollamaAborters = new Map();
+
+function isAllowedOllamaUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== "http:") return false;
+    if (u.hostname !== "127.0.0.1" && u.hostname !== "localhost") return false;
+    const port = u.port ? Number(u.port) : 11434;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+    return u.pathname.startsWith("/api/");
+  } catch {
+    return false;
+  }
+}
+
+async function runOllamaChat(msg) {
+  let url;
+  try {
+    url = new URL(msg.url).href;
+  } catch {
+    return { ok: false, status: 0, error: "bad url" };
+  }
+  if (!isAllowedOllamaUrl(url)) {
+    return { ok: false, status: 0, error: "host not allowed" };
+  }
+  const controller = new AbortController();
+  const requestId = typeof msg.requestId === "string" && msg.requestId ? msg.requestId : "";
+  if (requestId) ollamaAborters.set(requestId, controller);
+  const timeoutMs = Math.max(5000, Math.min(240000, Number(msg.timeoutMs) || 180000));
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: typeof msg.body === "string" ? msg.body : JSON.stringify(msg.body || {}),
+      signal: controller.signal,
+      redirect: "error",
+    });
+    if (!res.ok) {
+      let rawErr = "";
+      try { rawErr = (await res.text()).trim(); } catch {}
+      let errMsg = rawErr;
+      try {
+        const parsedErr = JSON.parse(rawErr);
+        if (parsedErr?.error) errMsg = String(parsedErr.error);
+      } catch {}
+      if (res.status === 403 && !errMsg) {
+        errMsg = "Set OLLAMA_ORIGINS=chrome-extension://* and restart Ollama";
+      }
+      return { ok: false, status: res.status, errorText: (errMsg || `HTTP ${res.status}`).slice(0, 220) };
+    }
+
+    let assembled = "";
+    let finalChunk = null;
+    const consumeLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const obj = JSON.parse(trimmed);
+      if (typeof obj?.message?.content === "string") assembled += obj.message.content;
+      else if (typeof obj?.response === "string") assembled += obj.response;
+      if (obj?.done || !finalChunk) finalChunk = obj;
+    };
+
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          const line = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          consumeLine(line);
+        }
+      }
+      buf += decoder.decode();
+      if (buf.trim()) {
+        for (const line of buf.split("\n")) consumeLine(line);
+      }
+    } else {
+      const text = await res.text();
+      for (const line of text.split("\n")) consumeLine(line);
+    }
+
+    const doneReason = finalChunk?.done_reason || "stop";
+    return {
+      ok: true,
+      status: res.status,
+      body: {
+        model: finalChunk?.model || "",
+        stop_reason: doneReason === "length" ? "max_tokens" : "end_turn",
+        content: [{ type: "text", text: assembled }],
+        usage: {
+          input_tokens: Math.max(0, Number(finalChunk?.prompt_eval_count) || 0),
+          output_tokens: Math.max(0, Number(finalChunk?.eval_count) || 0),
+        },
+      },
+    };
+  } catch (e) {
+    const aborted = controller.signal.aborted;
+    return {
+      ok: false,
+      status: 0,
+      error: aborted ? "Ollama request cancelled or timed out" : ((e && e.message) || "Cannot reach local Ollama server"),
+    };
+  } finally {
+    clearTimeout(timeout);
+    if (requestId) ollamaAborters.delete(requestId);
+  }
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || (msg.type !== "yqn-proxy-fetch" && msg.type !== "yqn-storyboard")) return;
+  if (!msg || !["yqn-proxy-fetch", "yqn-storyboard", "yqn-ollama-chat", "yqn-ollama-abort"].includes(msg.type)) return;
   if (!sender || sender.id !== chrome.runtime.id) {
     sendResponse({ ok: false, error: "unauthorized sender" });
     return;
+  }
+  if (msg.type === "yqn-ollama-abort") {
+    const ctrl = msg.requestId ? ollamaAborters.get(msg.requestId) : null;
+    if (ctrl) {
+      ollamaAborters.delete(msg.requestId);
+      try { ctrl.abort(); } catch {}
+    }
+    sendResponse({ ok: true });
+    return;
+  }
+  if (msg.type === "yqn-ollama-chat") {
+    runOllamaChat(msg).then(sendResponse, (e) => sendResponse({ ok: false, status: 0, error: (e && e.message) || "Ollama failed" }));
+    return true;
   }
   if (msg.type === "yqn-storyboard") {
     decodeStoryboard(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: (e && e.message) || "decode failed" }));
@@ -28,14 +154,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: false, error: "bad url" });
     return;
   }
-  if (!ALLOWED_HOSTS.some((prefix) => url.startsWith(prefix))) {
+  const isOllama = isAllowedOllamaUrl(url);
+  if (!isOllama && !ALLOWED_HOSTS.some((prefix) => url.startsWith(prefix))) {
     sendResponse({ ok: false, error: "host not allowed" });
     return;
   }
 
   (async () => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), url.startsWith("https://sponsor.ajay.app/") ? 5000 : 90000);
+    const timeout = setTimeout(() => controller.abort(), url.startsWith("https://sponsor.ajay.app/") || isOllama ? 6000 : 90000);
     try {
       const res = await fetch(url, { ...msg.options, signal: controller.signal, redirect: "error" });
       let body = null;

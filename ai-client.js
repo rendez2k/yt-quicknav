@@ -18,7 +18,7 @@
         try { usage=(await result.clone().json()).usage; } catch { /* retain estimated reservation on unreadable 2xx */ }
       } else usage=result.body?.usage;
       if (!usage && result && result.ok===false && Number.isInteger(result.status) &&
-          [400,401,403,404,413,422,429,500,502,503,529].includes(result.status)) {
+          [0,400,401,403,404,413,422,429,500,502,503,529].includes(result.status)) {
         unbilledError=true;
       }
       return result;

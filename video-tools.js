@@ -167,7 +167,7 @@
     searchPane.append(searchBar,searchList);
 
     const ask=pane('Ask video');
-    hint(ask,'Ask about the available captions. Your question and relevant transcript excerpts are sent to your configured Claude model. Budget limits apply. Answers cannot inspect visual-only content.');
+    hint(ask,'Ask about the available captions. Your question and relevant transcript excerpts are sent to your configured AI model (Claude or local Ollama). Budget limits apply to paid providers. Answers cannot inspect visual-only content.');
     const question=field(ask,'Question','textarea');question.maxLength=2000;
     const answer=el('div',null,'yqn-tools-answer');answer.setAttribute('aria-live','polite');
     ask.append(task('Ask this video',async()=>{
@@ -177,7 +177,7 @@
         const result=await api.ask(question.value.trim(),controller.signal);
         if(!current())return;
         answer.replaceChildren(el('p',result.answer));
-        if(result.partial)hint(answer,'Searched relevant excerpts from a long transcript; the rest was not sent to Claude.');
+        if(result.partial)hint(answer,'Searched relevant excerpts from a long transcript; the rest was not sent to the model.');
         for(const cite of result.citations)answer.append(button(`${stamp(cite.start)} · ${cite.quote}`,()=>api.jump(cite)));
       } catch(error) {if(current())answer.textContent='';throw error;}
     }),answer);

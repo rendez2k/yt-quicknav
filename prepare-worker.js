@@ -19,7 +19,8 @@
   }
   const save=s=>saveLocal({[KEY]:s});
   const config=()=>chrome.storage.sync.get({...YqnCache.defaults,autoCut:false,watchLaterPrepare:false,prepareBatchSize:0,autoIgnoreMusic:true,minCutMinutes:2,aiDailyBudget:0,aiVideoBudget:0});
-  const batchLimit=c=>{const n=Math.floor(Number(c?.prepareBatchSize));if(Number.isFinite(n)&&n>=1&&n<=50)return n;return (c?.aiHighlights&&c?.anthropicKey)||(c?.jevCuts&&c?.typesafeKey)?5:15;};
+  const paidAiActive=c=>c?.aiHighlights&&(c?.aiProvider==='ollama'?false:!!c?.anthropicKey);
+  const batchLimit=c=>{const n=Math.floor(Number(c?.prepareBatchSize));if(Number.isFinite(n)&&n>=1&&n<=50)return n;return paidAiActive(c)||(c?.jevCuts&&c?.typesafeKey)?5:15;};
   const identity=c=>JSON.stringify([YqnCache.key(c),c.autoIgnoreMusic,c.minCutMinutes,c.aiDailyBudget,c.aiVideoBudget]);
   const validId=id=>typeof id==='string'&&/^[\w-]{11}$/.test(id);
   function owns(job,tab){try{
